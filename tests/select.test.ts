@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { pickBuilding, tileKeysFor } from '../src/state/select.ts';
+import type { TileBuilding } from '../src/state/types.ts';
+
+const bldg = (over: Partial<TileBuilding>): TileBuilding => ({
+  etak: '999001',
+  ehr: '199900001',
+  ads: 'EE99900001',
+  tyyp: 10,
+  als: '2024',
+  x: 500250,
+  y: 6500250,
+  h: 6.2,
+  northDeg: 0,
+  roofFaces: 2,
+  size: [12, 6.2, 8],
+  walls: [0, 0, 0, 1, 0, 0, 1, 3, 0],
+  wallAo: [0.85, 0.85, 0.85],
+  sokkel: [],
+  roofs: [0, 3, 0, 1, 3, 0, 0.5, 5, 0],
+  fascia: [],
+  footprint: [[0, 0, 1, 0]],
+  ...over,
+});
+
+describe('tile selection', () => {
+  it('computes 1 cell inside a 500 m tile and adjacent cells near edges', () => {
+    expect(tileKeysFor(500250, 6500250)).toEqual([[1000, 13000]]);
+    expect(tileKeysFor(500010, 6500250)).toEqual([[1000, 13000], [999, 13000]]);
+    expect(tileKeysFor(500490, 6500495)).toEqual([[1000, 13000], [1001, 13000], [1000, 13001], [1001, 13001]]);
+    // a wider look round, for the snow globe
+    expect(tileKeysFor(500060, 6500250, 70)).toEqual([[1000, 13000], [999, 13000]]);
+    expect(tileKeysFor(500060, 6500060, 70)).toHaveLength(4);
+  });
+
+  it('matches by ehrCode, then adsOid, then nearest within 15 m', () => {
+    const a = bldg({ ehr: '199900001', ads: 'EE99900001', x: 500250, y: 6500250 });
+    const b = bldg({ ehr: '199900002', ads: 'ME99900002', tyyp: 20, x: 500253, y: 6500250 });
+    expect(pickBuilding([b, a], { ehrCode: '199900001', adsOid: '', x: 500254, y: 6500250 })).toBe(a);
+    expect(pickBuilding([b, a], { ehrCode: '', adsOid: 'EE99900001', x: 500254, y: 6500250 })).toBe(a);
+    expect(pickBuilding([b, a], { ehrCode: '', adsOid: '', x: 500252, y: 6500250 })).toBe(a);
+    expect(pickBuilding([a], { ehrCode: '', adsOid: '', x: 500300, y: 6500250 })).toBeNull();
+  });
+
+});

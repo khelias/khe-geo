@@ -1,0 +1,24 @@
+# khe-geo
+
+Workspace-wide rules (push, review, docs, estate ADRs) are in [khe-workspace
+`AGENTS.md`](https://github.com/khelias/khe-workspace/blob/main/AGENTS.md).
+
+The npm package `@khelias/geo` and the builder of the map tiles it reads. Its users are
+khe-makett (the shop's address preview) and the snow globe.
+
+- **What a house is lives here, how it looks does not:** shape, roof, where windows and doors
+  go, the register and addresses. A look that two products share moves here, never as a copy.
+- **A change of a number in `src/house/` moves windows and doors in houses that people have
+  sent each other.** The snow globe's own tests draw old links; run them with the new version
+  before it is released.
+- `bash scripts/check.sh` is the whole check; the commit gate and CI run it.
+- `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
+  share. No real home goes in here.
+- The form of a tile is versioned by its path, `v1/`. A new form is a new path beside it, since
+  live pages read the old one.
+- A release: bump `version`, commit, tag `v<version>`, push the tag; `release.yml` publishes by
+  npm's trusted publishing, as khe-ui
+  [ADR-002](https://github.com/khelias/khe-ui/blob/main/docs/decisions/002-release-through-trusted-publishing.md) says.
+- New tiles: "Run workflow" of `tiles.yml` on `main`. `check_only` tries the R2 key and changes
+  nothing; a set with under 95 % of the live buildings is refused without `allow_shrink`. By
+  hand: `python3 -I scripts/geo3d_tiles.py <citygml.zip> <out>` and `node scripts/geo3d-upload.mjs <out>`.

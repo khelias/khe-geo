@@ -1,0 +1,73 @@
+{
+  "name": "@khelias/geo",
+  "version": "0.1.0",
+  "description": "Estonian buildings from the state's open data: address search, the building register, 500 m map tiles of LoD2 shapes, and where a house's walls, roof, windows and doors are.",
+  "license": "MIT",
+  "author": "Kaido Henrik Elias",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/khelias/khe-geo.git"
+  },
+  "homepage": "https://github.com/khelias/khe-geo#readme",
+  "bugs": "https://github.com/khelias/khe-geo/issues",
+  "keywords": [
+    "estonia",
+    "buildings",
+    "lod2",
+    "citygml",
+    "threejs"
+  ],
+  "sideEffects": false,
+  "exports": {
+    "./house/*": {
+      "types": "./dist/house/*.d.ts",
+      "default": "./dist/house/*.js"
+    },
+    "./state/*": {
+      "types": "./dist/state/*.d.ts",
+      "default": "./dist/state/*.js"
+    },
+    "./tiles": {
+      "types": "./dist/tiles.d.ts",
+      "default": "./dist/tiles.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "scripts/geo3d_tiles.py"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "prepack": "npm run -s build"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "three": ">=0.187.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "three": "^0.187.0",
+    "typescript": "npm:@typescript/typescript6@~6.0.2",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}
