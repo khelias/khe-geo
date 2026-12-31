@@ -18,6 +18,10 @@ on:
         description: Upload even with under 95 % of the live buildings
         type: boolean
         default: false
+      only_v2:
+        description: Upload only the small packed squares (v2/), refused unless they are of the live v1/'s buildings
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +67,7 @@ jobs:
     if: ${{ !inputs.check_only && (needs.key.result == 'success' || (needs.key.result == 'skipped' && !cancelled())) }}
     environment: ${{ github.ref == 'refs/heads/main' && inputs.upload && 'tiles' || '' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
 
     steps:
       - name: Checkout
@@ -96,11 +100,15 @@ jobs:
           df -h "$RUNNER_TEMP"
           python3 -I scripts/geo3d_tiles.py --workers 2 "$RUNNER_TEMP/eesti.zip" "$RUNNER_TEMP/tiles"
 
-      - name: Keep the manifest
+      # links that people have sent open the same house from either form, or nothing is uploaded
+      - name: Compare the two forms
+        run: node scripts/geo3d-compare.mjs "$RUNNER_TEMP/tiles"
+
+      - name: Keep the manifests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: geo3d-manifest
-          path: ${{ runner.temp }}/tiles/v1/manifest.json
+          path: ${{ runner.temp }}/tiles/v*/manifest.json
           retention-days: 30
           if-no-files-found: error
 
@@ -111,7 +119,9 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           ALLOW_SHRINK: ${{ inputs.allow_shrink }}
+          ONLY_V2: ${{ inputs.only_v2 }}
         run: |
-          args=("$RUNNER_TEMP/tiles")
+          args=("$RUNNER_TEMP/tiles" --concurrency 128)
           if [ "$ALLOW_SHRINK" = true ]; then args+=(--allow-shrink); fi
+          if [ "$ONLY_V2" = true ]; then args+=(--only-v2); fi
           node scripts/geo3d-upload.mjs "${args[@]}"

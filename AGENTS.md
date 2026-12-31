@@ -17,11 +17,15 @@ khe-makett (the shop's address preview) and the snow globe.
   what was guessed with what it sends, so a new weight never turns a sent house.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
-- The form of a tile is versioned by its path, `v1/`. A new form is a new path beside it, since
-  live pages read the old one.
+- The form of a tile is versioned by its path: `v1/` is 500 m, `v2/` 250 m and packed (`pack` in the
+  builder, `src/state/packed.ts` in the page). A new form is a new path beside them, since live pages
+  read the old ones. `v2/` is for a place that is a building's middle, as a sent link has it.
+- A link opens the same house from either form: `scripts/geo3d-compare.mjs` looks up every building in
+  both before an upload.
 - A release: bump `version`, commit, tag `v<version>`, push the tag; `release.yml` publishes by
   npm's trusted publishing, as khe-ui
   [ADR-002](https://github.com/khelias/khe-ui/blob/main/docs/decisions/002-release-through-trusted-publishing.md) says.
 - New tiles: "Run workflow" of `tiles.yml` on `main`. `check_only` tries the R2 key and changes
-  nothing; a set with under 95 % of the live buildings is refused without `allow_shrink`. By
+  nothing; a set with under 95 % of the live buildings is refused without `allow_shrink`; `only_v2`
+  leaves `v1/` alone. By
   hand: `python3 -I scripts/geo3d_tiles.py <citygml.zip> <out>` and `node scripts/geo3d-upload.mjs <out>`.

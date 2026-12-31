@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Build 500 m x 500 m gzipped JSON tiles of Estonian LoD2 buildings for the web.
+"""Build gzipped JSON tiles of Estonian LoD2 buildings for the web, in two forms.
 
   python3 -I scripts/geo3d_tiles.py [--workers N] <input.gml|input.zip> <out_dir>
   python3 -I scripts/geo3d_tiles.py --fixture <out_tile.json.gz>
+  python3 -I scripts/geo3d_tiles.py --fixture-set <out_dir>
 
 Reads Maa- ja Ruumiamet Geo3D LoD2 CityGML (streaming via iterparse), pre-computes each building's
 white architectural massing mesh (overhangs, fascia, sokkel, wall crevice AO, ground footprint),
-and buckets into v1/<tx>_<ty>.json.gz (EPSG:3301, 500 m grid) plus v1/manifest.json.
+and buckets into v1/<tx>_<ty>.json.gz (EPSG:3301, 500 m grid) plus v1/manifest.json, and the same
+buildings packed (`pack`) into v2/<tx>_<ty>.json.gz (250 m grid) plus v2/manifest.json.
 """
 from __future__ import annotations
 
@@ -29,6 +31,10 @@ import zipfile
 from pathlib import Path
 
 TILE_SIZE_M = 500
+# half of it, so that a small square lies in one large one
+SMALL_TILE_SIZE_M = 250
+# the triangles of a building, in the order `pack` counts them
+PARTS = ("walls", "sokkel", "roofs", "fascia")
 CHUNK_SIZE = 64
 PROGRESS_EVERY = 50_000
 NS = {
@@ -490,17 +496,48 @@ def iter_citygml_buildings(stream: io.BufferedIOBase):
             yield rec
 
 
-def tile_coords(easting: float, northing: float) -> tuple[int, int]:
-    return (math.floor(easting / TILE_SIZE_M), math.floor(northing / TILE_SIZE_M))
+def pack(rec: dict) -> dict:
+    """The record in v2's form, which src/state/packed.ts turns back into the very same numbers.
+
+    The triangles share most of their corners, so each corner is written once: `n` how many points each of
+    PARTS has, `p` the corners in whole centimetres as steps from the one before, `i` for each point 0 for
+    the next new corner, else how many corners back it is. What the globe does not draw is left out.
+    """
+    seen: dict[tuple[int, int, int], int] = {}
+    counts: list[int] = []
+    steps: list[int] = []
+    back: list[int] = []
+    last = (0, 0, 0)
+    for part in PARTS:
+        flat = rec[part]
+        counts.append(len(flat) // 3)
+        for x, y, z in itertools.batched(flat, 3):
+            corner = (round(x * 100), round(y * 100), round(z * 100))
+            at = seen.get(corner)
+            if at is None:
+                seen[corner] = len(seen)
+                steps += (corner[0] - last[0], corner[1] - last[1], corner[2] - last[2])
+                last = corner
+                back.append(0)
+            else:
+                back.append(len(seen) - at)
+    plain = {k: v for k, v in rec.items() if k not in (*PARTS, "wallAo", "footprint")}
+    return {**plain, "n": counts, "p": steps, "i": back}
+
+
+def tile_coords(easting: float, northing: float, size: int = TILE_SIZE_M) -> tuple[int, int]:
+    return (math.floor(easting / size), math.floor(northing / size))
 
 
 def tile_line(raw: tuple) -> tuple[int, int, str] | None:
-    """One building's tile and compact JSON, or None when `build_record` drops it (runs in the workers)."""
+    """One building's tile and what the shard keeps of it: its small tile and its JSON in both forms, with tabs between, which
+    JSON never holds. None when `build_record` drops it (runs in the workers)."""
     rec = record_from_raw(raw)
     if rec is None:
         return None
     tx, ty = tile_coords(rec["x"], rec["y"])
-    return tx, ty, json.dumps(rec, separators=(",", ":"))
+    small = "_".join(map(str, tile_coords(rec["x"], rec["y"], SMALL_TILE_SIZE_M)))
+    return tx, ty, "\t".join((small, json.dumps(rec, separators=(",", ":")), json.dumps(pack(rec), separators=(",", ":"))))
 
 
 def imap_batched(pool, fn, items, batch_size: int):
@@ -532,11 +569,15 @@ def build_tiles(
     """
     count = 0
     started = time.monotonic()
-    v1 = out_dir / "v1"
-    v1.mkdir(parents=True, exist_ok=True)
-    tile_count = 0
-    max_bytes = 0
-    total_bytes = 0
+    sizes: dict[int, list[int]] = {1: [], 2: []}
+    for form in sizes:
+        (out_dir / f"v{form}").mkdir(parents=True, exist_ok=True)
+
+    def write_tile(form: int, tx: int, ty: int, buildings: list[str]) -> None:
+        payload = f'{{"v":{form},"tx":{tx},"ty":{ty},"buildings":[{",".join(buildings)}]}}'.encode("utf-8")
+        gz = gzip.compress(payload, compresslevel=9, mtime=0)
+        (out_dir / f"v{form}" / f"{tx}_{ty}.json.gz").write_bytes(gz)
+        sizes[form].append(len(gz))
 
     with tempfile.TemporaryDirectory(prefix="geo3d-shards-") as tmp:
         tmp_path = Path(tmp)
@@ -553,7 +594,7 @@ def build_tiles(
             for item in lines:
                 if item is None:
                     continue
-                tx, ty, rec_json = item
+                tx, ty, kept = item
                 shard = (tx * 31 + ty) & 63
                 fh = shard_handles.get(shard)
                 if fh is None:
@@ -561,7 +602,7 @@ def build_tiles(
                     shard_paths[shard] = sp
                     fh = sp.open("w", encoding="utf-8")
                     shard_handles[shard] = fh
-                fh.write(f"{tx} {ty} {rec_json}\n")
+                fh.write(f"{tx} {ty} {kept}\n")
                 count += 1
                 if count % PROGRESS_EVERY == 0:
                     print(f"geo3d_tiles: {count} buildings, {time.monotonic() - started:.0f} s", file=sys.stderr, flush=True)
@@ -586,28 +627,38 @@ def build_tiles(
             tiles: dict[tuple[int, int], list[str]] = {}
             with shard_paths[shard].open("r", encoding="utf-8") as sf:
                 for line in sf:
-                    tx_s, ty_s, rec_json = line.rstrip("\n").split(" ", 2)
-                    tiles.setdefault((int(tx_s), int(ty_s)), []).append(rec_json)
-            for (tx, ty), raw_buildings in sorted(tiles.items()):
-                payload = f'{{"v":1,"tx":{tx},"ty":{ty},"buildings":[{",".join(raw_buildings)}]}}'.encode("utf-8")
-                gz = gzip.compress(payload, compresslevel=9, mtime=0)
-                (v1 / f"{tx}_{ty}.json.gz").write_bytes(gz)
-                tile_count += 1
-                max_bytes = max(max_bytes, len(gz))
-                total_bytes += len(gz)
+                    tx_s, ty_s, kept = line.rstrip("\n").split(" ", 2)
+                    tiles.setdefault((int(tx_s), int(ty_s)), []).append(kept)
+            for (tx, ty), kept_here in sorted(tiles.items()):
+                large: list[str] = []
+                # all four, an empty one too: an upload deletes nothing, so a square whose last house is gone has to be written over
+                small: dict[tuple[int, int], list[str]] = {(tx * 2 + i, ty * 2 + j): [] for i in (0, 1) for j in (0, 1)}
+                for kept in kept_here:
+                    key, rec_json, packed_json = kept.split("\t")
+                    large.append(rec_json)
+                    sx, sy = key.split("_")
+                    small[int(sx), int(sy)].append(packed_json)
+                write_tile(1, tx, ty, large)
+                for (sx, sy), packed in sorted(small.items()):
+                    write_tile(2, sx, sy, packed)
 
-    manifest = {
-        "v": 1,
-        "generatedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "source": source_label,
-        "tileSizeM": TILE_SIZE_M,
-        "tileCount": tile_count,
-        "buildingCount": count,
-        "totalBytes": total_bytes,
-        "maxTileBytes": max_bytes,
+    generated_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifests = {
+        form: {
+            "v": form,
+            "generatedAt": generated_at,
+            "source": source_label,
+            "tileSizeM": size,
+            "tileCount": len(sizes[form]),
+            "buildingCount": count,
+            "totalBytes": sum(sizes[form]),
+            "maxTileBytes": max(sizes[form], default=0),
+        }
+        for form, size in ((1, TILE_SIZE_M), (2, SMALL_TILE_SIZE_M))
     }
-    (v1 / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest
+    for form, manifest in manifests.items():
+        (out_dir / f"v{form}" / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return manifests[1]
 
 
 def synthetic_fixture_gml() -> bytes:
@@ -676,11 +727,20 @@ def write_fixture_tile(out_path: Path) -> None:
     out_path.write_bytes(gzip.compress(payload, compresslevel=9, mtime=0))
 
 
+def write_fixture_set(out_dir: Path) -> None:
+    """The same made-up buildings as every tile of both forms, as a real build lays them out."""
+    with tempfile.TemporaryDirectory(prefix="geo3d-fixture-") as tmp:
+        gml = Path(tmp) / "fixture.gml"
+        gml.write_bytes(synthetic_fixture_gml())
+        build_tiles(gml, out_dir)
+
+
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="Build 500 m Geo3D LoD2 tiles for the web.")
+    parser = argparse.ArgumentParser(description="Build Geo3D LoD2 tiles for the web.")
     parser.add_argument("--fixture", type=Path, help="Write a synthetic test tile (.json.gz) and exit")
+    parser.add_argument("--fixture-set", type=Path, help="Write the synthetic tiles of both forms into a directory and exit")
     parser.add_argument("input", nargs="?", type=Path, help="CityGML .gml or .zip archive")
-    parser.add_argument("out_dir", nargs="?", type=Path, help="Output directory for v1/ tiles")
+    parser.add_argument("out_dir", nargs="?", type=Path, help="Output directory for v1/ and v2/ tiles")
     parser.add_argument(
         "--workers",
         type=int,
@@ -692,6 +752,9 @@ def main(argv: list[str]) -> int:
         parser.error("--workers must be at least 1")
     if args.fixture:
         write_fixture_tile(args.fixture)
+        return 0
+    if args.fixture_set:
+        write_fixture_set(args.fixture_set)
         return 0
     if not args.input or not args.out_dir:
         parser.print_help(sys.stderr)

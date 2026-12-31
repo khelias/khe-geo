@@ -97,6 +97,20 @@ class Geo3dTilesTest(unittest.TestCase):
             self.assertEqual(parsed["ty"], 13000)
             self.assertEqual(len(parsed["buildings"]), 2)
 
+    def test_pack_writes_each_corner_once_in_centimetres(self) -> None:
+        rec = {"x": 1.5, "walls": [0.0, 0.0, 0.0, 1.27, 0.0, 0.0, 1.27, 3.1, -0.0], "sokkel": [], "wallAo": [1.0], "footprint": [],
+               "roofs": [1.27, 0.0, 0.0, 0.0, 0.0, 0.0, -0.5, 3.1, 2.0], "fascia": []}
+        self.assertEqual(g.pack(rec), {"x": 1.5, "n": [3, 0, 3, 0], "p": [0, 0, 0, 127, 0, 0, 0, 310, 0, -177, 0, 200], "i": [0, 0, 0, 2, 3, 0]})
+
+    def test_the_small_tiles_hold_every_building_in_its_own_square(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            g.write_fixture_set(Path(tmp))
+            self.assertEqual([p.name for p in sorted((Path(tmp) / "v2").glob("*.gz"))], ["2000_26000.json.gz", "2000_26001.json.gz", "2001_26000.json.gz", "2001_26001.json.gz"])
+            empty = json.loads(gzip.decompress((Path(tmp) / "v2" / "2000_26000.json.gz").read_bytes()))
+            self.assertEqual(empty, {"v": 2, "tx": 2000, "ty": 26000, "buildings": []})
+            manifest = json.loads((Path(tmp) / "v2" / "manifest.json").read_text())
+            self.assertEqual((manifest["v"], manifest["tileSizeM"], manifest["buildingCount"]), (2, 250, 2))
+
     def test_build_tiles_in_a_pool_matches_a_serial_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             gml_path = Path(tmp) / "fixture.gml"
@@ -105,8 +119,9 @@ class Geo3dTilesTest(unittest.TestCase):
             pooled = g.build_tiles(gml_path, Path(tmp) / "w2", workers=2)
             del serial["generatedAt"], pooled["generatedAt"]
             self.assertEqual(serial, pooled)
-            tiles1 = sorted((Path(tmp) / "w1" / "v1").glob("*.json.gz"))
-            tiles2 = sorted((Path(tmp) / "w2" / "v1").glob("*.json.gz"))
+            tiles1 = sorted((Path(tmp) / "w1").glob("v?/*.json.gz"))
+            tiles2 = sorted((Path(tmp) / "w2").glob("v?/*.json.gz"))
+            self.assertEqual([t.parent.name + t.name for t in tiles1], ["v11000_13000.json.gz", *(f"v2{x}_{y}.json.gz" for x in (2000, 2001) for y in (26000, 26001))])
             self.assertEqual([t.name for t in tiles1], [t.name for t in tiles2])
             for a, b in zip(tiles1, tiles2):
                 self.assertEqual(a.read_bytes(), b.read_bytes())
