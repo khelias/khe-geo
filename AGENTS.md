@@ -27,5 +27,5 @@ khe-makett (the shop's address preview) and the snow globe.
   [ADR-002](https://github.com/khelias/khe-ui/blob/main/docs/decisions/002-release-through-trusted-publishing.md) says.
 - New tiles: "Run workflow" of `tiles.yml` on `main`. `check_only` tries the R2 key and changes
   nothing; a set with under 95 % of the live buildings is refused without `allow_shrink`; `only_v2`
-  leaves `v1/` alone. By
-  hand: `python3 -I scripts/geo3d_tiles.py <citygml.zip> <out>` and `node scripts/geo3d-upload.mjs <out>`.
+  leaves `v1/` alone. By hand: `python3 -I scripts/geo3d_tiles.py <citygml.zip> <out> && node
+  scripts/geo3d-compare.mjs <out> && node scripts/geo3d-upload.mjs <out>`; the upload itself does not compare.
