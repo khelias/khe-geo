@@ -7,10 +7,10 @@ rc=0
 fail() { echo "check: FAILED: $1" >&2; rc=1; }
 
 bash -n scripts/check.sh || fail "bash -n scripts/check.sh"
-node --check scripts/geo3d-upload.mjs || fail "js syntax: geo3d-upload.mjs"
+for f in scripts/*.mjs; do node --check "$f" || fail "js syntax: $f"; done
 # unittest reports on stderr: shown only when it fails
 out=$(python3 -I tests/geo3d_tiles_test.py 2>&1) || { echo "$out" >&2; fail "geo3d_tiles.py"; }
-node --test tests/geo3d-upload.test.mjs >/dev/null || fail "geo3d-upload.mjs"
+node --test tests/geo3d-upload.test.mjs tests/geo3d-compare.test.mjs >/dev/null || fail "geo3d-upload.mjs, geo3d-compare.mjs"
 if [ -d node_modules ]; then
   npm run -s typecheck || fail "typecheck"
   npm run -s lint || fail "lint"

@@ -18,9 +18,9 @@ function fakeBucket(files: Record<string, Uint8Array>): Geo3dBucket {
   };
 }
 
-describe('GET /api/eelvaade/v1/<tx>_<ty>', () => {
+describe('GET /api/eelvaade/<form>/<tx>_<ty>', () => {
   const sample = gzipSync(Buffer.from(JSON.stringify({ v: 1, tx: 1000, ty: 13000, buildings: [] })));
-  const bucket = fakeBucket({ 'v1/1000_13000.json.gz': sample });
+  const bucket = fakeBucket({ 'v1/1000_13000.json.gz': sample, 'v2/2001_26001.json.gz': sample });
   const ask = (path: string, from: Geo3dBucket | undefined = bucket, init?: RequestInit) => {
     const request = new Request(`https://example.org${path}`, init);
     return tile(request, new URL(request.url), from);
@@ -35,6 +35,11 @@ describe('GET /api/eelvaade/v1/<tx>_<ty>', () => {
     expect(res.headers.get('X-Robots-Tag')).toBe('noindex');
     const buf = new Uint8Array(await res.arrayBuffer());
     expect(buf).toEqual(new Uint8Array(sample));
+  });
+
+  it('answers a small square from its own set', async () => {
+    expect((await ask('/api/eelvaade/v2/2001_26001')).status).toBe(200);
+    expect((await ask('/api/eelvaade/v2/2000_26001')).status).toBe(404);
   });
 
   it('supports HEAD without body and cancels the R2 stream', async () => {
@@ -66,14 +71,14 @@ describe('GET /api/eelvaade/v1/<tx>_<ty>', () => {
   });
 
   it('rejects malformed keys and path traversal with 400', async () => {
-    for (const bad of ['/api/eelvaade/v1/.._13000', '/api/eelvaade/v1/1000_13000.json.gz', '/api/eelvaade/v1/abc_def', '/api/eelvaade/v2/1000_13000']) {
+    for (const bad of ['/api/eelvaade/v1/.._13000', '/api/eelvaade/v1/1000_13000.json.gz', '/api/eelvaade/v1/abc_def', '/api/eelvaade/v3/1000_13000']) {
       const res = await ask(bad);
       expect(res.status, bad).toBe(400);
     }
   });
 
   it('rejects out-of-Estonia tile bounds with 400', async () => {
-    for (const bad of ['/api/eelvaade/v1/599_13000', '/api/eelvaade/v1/1601_13000', '/api/eelvaade/v1/1000_12599', '/api/eelvaade/v1/1000_13401']) {
+    for (const bad of ['/api/eelvaade/v1/599_13000', '/api/eelvaade/v1/1601_13000', '/api/eelvaade/v1/1000_12599', '/api/eelvaade/v1/1000_13401', '/api/eelvaade/v2/1199_26000', '/api/eelvaade/v2/3201_26000', '/api/eelvaade/v2/2000_26801']) {
       const res = await ask(bad);
       expect(res.status, bad).toBe(400);
     }

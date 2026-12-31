@@ -30,11 +30,11 @@ export interface TileBuilding {
   footprint: [number, number, number, number][];
 }
 
-export interface TilePayload {
+export interface TilePayload<Building = TileBuilding> {
   v: number;
   tx: number;
   ty: number;
-  buildings: TileBuilding[];
+  buildings: Building[];
 }
 
 export interface PreviewModel {

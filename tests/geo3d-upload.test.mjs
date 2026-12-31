@@ -8,9 +8,11 @@ import { describe, it } from 'node:test';
 import { gzipSync } from 'node:zlib';
 import {
   assertNoShrink,
+  assertSameAsLive,
   buildR2EuEndpoint,
   checkS3,
   collectTiles,
+  getObjectS3,
   objectUrl,
   parseArgs,
   putObjectS3,
@@ -41,6 +43,10 @@ function makeTileDir(buildingCount) {
   writeFileSync(join(v1, '1000_13000.json.gz'), gzipSync(JSON.stringify({ v: 1, buildings: [] })));
   writeFileSync(join(v1, '1001_13000.json.gz'), gzipSync(JSON.stringify({ v: 1, buildings: [] })));
   writeFileSync(join(v1, 'manifest.json'), JSON.stringify({ tileCount: 2, buildingCount }));
+  const v2 = join(dir, 'v2');
+  mkdirSync(v2);
+  writeFileSync(join(v2, '2001_26001.json.gz'), gzipSync(JSON.stringify({ v: 2, buildings: [] })));
+  writeFileSync(join(v2, 'manifest.json'), JSON.stringify({ tileCount: 1, buildingCount }));
   return dir;
 }
 
@@ -51,6 +57,7 @@ describe('geo3d-upload CLI and config', () => {
       dryRun: false,
       check: false,
       allowShrink: false,
+      onlyV2: false,
       concurrency: 32,
       help: false,
     });
@@ -59,6 +66,7 @@ describe('geo3d-upload CLI and config', () => {
       dryRun: true,
       check: false,
       allowShrink: true,
+      onlyV2: false,
       concurrency: 16,
       help: false,
     });
@@ -272,6 +280,20 @@ describe('geo3d-upload --check and the shrink guard', () => {
     );
   });
 
+  it('reads again when the connection is lost in the middle of an answer', async () => {
+    let asked = 0;
+    const bytes = await getObjectS3({
+      ...config,
+      key: 'v1/1000_13000.json.gz',
+      sleepFn: async () => {},
+      fetchFn: async () => {
+        asked += 1;
+        return asked === 1 ? { ...ok(), arrayBuffer: async () => { throw new Error('terminated'); } } : ok('whole');
+      },
+    });
+    assert.equal(bytes.toString(), 'whole');
+  });
+
   it('refuses a set under 95 % of the live buildings unless allowed', async () => {
     const liveSet = { buildingCount: 1000 };
     assert.doesNotThrow(() => assertNoShrink({ localCount: 950, live: liveSet, allowShrink: false }));
@@ -423,6 +445,36 @@ describe('geo3d-upload S3 upload flow', () => {
     }
   });
 
+  it('uploads v2/ alone only beside the live v1/ of the same buildings', async () => {
+    const dir = makeTileDir(1000);
+    const packed = collectTiles(dir, 'v2');
+    const live = { 'v1/manifest.json': JSON.stringify({ tileCount: 2, buildingCount: 1000, generatedAt: 'earlier' }) };
+    for (const { key } of collectTiles(dir).tiles) live[key] = JSON.stringify({ v: 1, buildings: [] });
+    const held = (over = {}) => assertSameAsLive({
+      ...collectTiles(dir),
+      packed: packed.manifest,
+      config,
+      fetchFn: async (href) => {
+        const body = { ...live, ...over }[href.split('/taskukodu-geo3d/')[1]];
+        return body === undefined ? fail(404) : ok(body);
+      },
+    });
+    try {
+      await held();
+      await assert.rejects(() => held({ 'v1/manifest.json': undefined }), /no live v1/);
+      await assert.rejects(() => held({ 'v1/manifest.json': JSON.stringify({ tileCount: 2, buildingCount: 1001 }) }), /buildingCount of its v1\/ is 1000, of the live one 1001/);
+      await assert.rejects(() => held({ 'v1/manifest.json': JSON.stringify({ tileCount: 2, buildingCount: 1000, totalBytes: 7 }) }), /totalBytes of its v1\/ is undefined, of the live one 7/);
+      await assert.rejects(() => held({ 'v1/1001_13000.json.gz': JSON.stringify({ v: 1, buildings: [1] }) }), /v1\/1001_13000.json.gz is not what is live/);
+      const urls = [];
+      await uploadTilesS3({ ...packed, form: 'v2', config, fetchFn: async (href, init) => (init.method === 'GET' ? fail(404) : (urls.push(href.split('/taskukodu-geo3d/')[1]), ok())) });
+      assert.deepEqual(urls, ['v2/2001_26001.json.gz', 'v2/manifest.json']);
+      writeFileSync(packed.manifest, JSON.stringify({ tileCount: 1, buildingCount: 999 }));
+      await assert.rejects(() => held(), /999 buildings, v1\/ 1000/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('prints what --dry-run would upload, from the CLI', () => {
     const dir = makeTileDir();
     try {
@@ -430,7 +482,7 @@ describe('geo3d-upload S3 upload flow', () => {
         encoding: 'utf8',
         env: { ...process.env, R2_ACCOUNT_ID: 'acct123' },
       });
-      assert.match(out, /2 tiles via S3 \(concurrency 16\) -> https:\/\/acct123\.eu\.r2\.cloudflarestorage\.com\/taskukodu-geo3d \(dry run\)/);
+      assert.match(out, /tiles via S3, 1 of v2, 2 of v1 \(concurrency 16\) -> https:\/\/acct123\.eu\.r2\.cloudflarestorage\.com\/taskukodu-geo3d \(dry run\)/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

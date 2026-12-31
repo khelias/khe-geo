@@ -1,7 +1,11 @@
 import { fetchJson } from './inads.ts';
+import { unpack, type PackedBuilding } from './packed.ts';
 import type { AddressPick, PreviewModel, TileBuilding, TilePayload } from './types.ts';
 
 export const TILE_SIZE_M = 500;
+/** The tiles' forms and the side of a square in each: `v2` is packed, for a page that a slow network has to bring soon. */
+const SQUARE_M = { v1: TILE_SIZE_M, v2: 250 } as const;
+export type TileForm = keyof typeof SQUARE_M;
 export const EDGE_MARGIN_M = 20;
 /** For a home in a larger building, whose middle may be further away. */
 export const HOME_MARGIN_M = 80;
@@ -9,19 +13,17 @@ const MAX_NEAREST_M = 15;
 /** The tiles beside the pick's own are not waited for longer: a house stands without its further neighbours. */
 const BESIDE_MS = 6000;
 
-/** The tile a point is in, and the ones within `margin` metres of it (under half a tile). */
-export function tileKeysFor(x: number, y: number, margin = EDGE_MARGIN_M): [number, number][] {
-  const tx = Math.floor(x / TILE_SIZE_M);
-  const ty = Math.floor(y / TILE_SIZE_M);
-  const keys: [number, number][] = [[tx, ty]];
-  const ox = x - tx * TILE_SIZE_M;
-  const oy = y - ty * TILE_SIZE_M;
-  const dx = ox < margin ? -1 : ox > TILE_SIZE_M - margin ? 1 : 0;
-  const dy = oy < margin ? -1 : oy > TILE_SIZE_M - margin ? 1 : 0;
-  if (dx !== 0) keys.push([tx + dx, ty]);
-  if (dy !== 0) keys.push([tx, ty + dy]);
-  if (dx !== 0 && dy !== 0) keys.push([tx + dx, ty + dy]);
-  return keys;
+/** The tile a point is in, and the ones within `margin` metres of it. */
+export function tileKeysFor(x: number, y: number, margin = EDGE_MARGIN_M, form: TileForm = 'v1'): [number, number][] {
+  const side = SQUARE_M[form];
+  /** the point's own row or column first */
+  const near = (at: number): number[] => {
+    const own = Math.floor(at / side);
+    const [from, to] = [Math.floor((at - margin) / side), Math.ceil((at + margin) / side) - 1];
+    return [own, ...Array.from({ length: to - from + 1 }, (_, k) => from + k).filter((k) => k !== own)];
+  };
+  const columns = near(x);
+  return near(y).flatMap((ty) => columns.map((tx): [number, number] => [tx, ty]));
 }
 
 type Point = Pick<AddressPick, 'x' | 'y'>;
@@ -96,24 +98,26 @@ export function toPreviewModel(shortAddress: string, main: TileBuilding): Previe
   };
 }
 
-/** Fetches the relevant 500 m tile(s) from `/api/eelvaade/v1/<tx>_<ty>` and returns their buildings, and
- * whether every tile answered: if not, a house that is missing may still have a shape. */
+/** Fetches the relevant tile(s) from `/api/eelvaade/<form>/<tx>_<ty>` and returns their buildings, and
+ * whether every tile answered: if not, a house that is missing may still have a shape. `v2` is for a point that is a
+ * building's middle, as a link has it: an address may have its largest home further away than the small squares reach. */
 export async function fetchTileBuildings(
   pick: Pick<AddressPick, 'x' | 'y'>,
   fetchFn: typeof fetch = fetch,
   signal?: AbortSignal,
   margin?: number,
   timeoutMs = BESIDE_MS,
+  form: TileForm = 'v1',
 ): Promise<{ buildings: TileBuilding[]; whole: boolean }> {
-  const keys = tileKeysFor(pick.x, pick.y, margin);
+  const keys = tileKeysFor(pick.x, pick.y, margin, form);
   const tiles = await Promise.all(
     keys.map(([tx, ty], i) =>
-      fetchJson<TilePayload>(`/api/eelvaade/v1/${String(tx)}_${String(ty)}`, fetchFn, signal, i === 0 ? timeoutMs : BESIDE_MS),
+      fetchJson<TilePayload<TileBuilding | PackedBuilding>>(`/api/eelvaade/${form}/${String(tx)}_${String(ty)}`, fetchFn, signal, i === 0 ? timeoutMs : BESIDE_MS),
     ),
   );
   const buildings: TileBuilding[] = [];
   for (const t of tiles) {
-    if (t && t !== 404 && Array.isArray(t.buildings)) buildings.push(...t.buildings);
+    if (t && t !== 404 && Array.isArray(t.buildings)) for (const b of t.buildings) buildings.push('p' in b ? unpack(b) : b);
   }
   return { buildings, whole: !tiles.includes(null) };
 }

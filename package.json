@@ -1,7 +1,7 @@
 {
   "name": "@khelias/geo",
   "version": "0.3.0",
-  "description": "Estonian buildings from the state's open data: address search, the building register, 500 m map tiles of LoD2 shapes, and where a house's walls, roof, windows and doors are.",
+  "description": "Estonian buildings from the state's open data: address search, the building register, map tiles of LoD2 shapes, and where a house's walls, roof, windows and doors are.",
   "license": "MIT",
   "author": "Kaido Henrik Elias",
   "type": "module",

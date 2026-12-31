@@ -1,5 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { pickBuilding, tileKeysFor } from '../src/state/select.ts';
+import { fetchTileBuildings, pickBuilding, tileKeysFor } from '../src/state/select.ts';
 import type { TileBuilding } from '../src/state/types.ts';
 
 const bldg = (over: Partial<TileBuilding>): TileBuilding => ({
@@ -57,5 +62,39 @@ describe('tile selection', () => {
     expect(pickBuilding([short, north], { ...home, x: 500250, y: 6500268 })).toBe(north);
     // the whole building's own number is not a part's
     expect(pickBuilding([near, back], { ehrCode: '199900001', adsOid: '', x: 500271, y: 6500250 })).toBe(near);
+  });
+
+  it('computes the small squares, also where a tall or long house reaches over more than half of one', () => {
+    expect(tileKeysFor(500375, 6500375, 20, 'v2')).toEqual([[2001, 26001]]);
+    expect(tileKeysFor(500260, 6500375, 20, 'v2')).toEqual([[2001, 26001], [2000, 26001]]);
+    expect(tileKeysFor(500250, 6500250, 20, 'v2')).toEqual([[2001, 26001], [2000, 26001], [2001, 26000], [2000, 26000]]);
+    expect(tileKeysFor(500375, 6500375, 130, 'v2')).toHaveLength(9);
+  });
+
+  it('gets from a small square what the large one says, in the very same numbers', async () => {
+    const out = mkdtempSync(join(tmpdir(), 'geo3d-select-'));
+    try {
+      execFileSync('python3', ['-I', 'scripts/geo3d_tiles.py', '--fixture-set', out]);
+      const asked: string[] = [];
+      const fetchFn = ((url: string) => {
+        const key = url.replace('/api/eelvaade/', '');
+        asked.push(key);
+        try {
+          return Promise.resolve(new Response(gunzipSync(readFileSync(join(out, `${key}.json.gz`)))));
+        } catch {
+          return Promise.resolve(new Response('{}', { status: 404 }));
+        }
+      }) as typeof fetch;
+      const at = { x: 500264, y: 6500275 };
+      const large = await fetchTileBuildings(at, fetchFn);
+      const small = await fetchTileBuildings(at, fetchFn, undefined, undefined, undefined, 'v2');
+      expect(asked).toEqual(['v1/1000_13000', 'v2/2001_26001', 'v2/2000_26001']);
+      expect(large.buildings).toHaveLength(2);
+      // whole centimetres have no -0, and none is seen in a shape
+      const plus = (b: TileBuilding) => JSON.parse(JSON.stringify(b)) as TileBuilding;
+      expect(small).toEqual({ whole: true, buildings: large.buildings.map((b) => ({ ...plus(b), wallAo: [], footprint: [] })) });
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });

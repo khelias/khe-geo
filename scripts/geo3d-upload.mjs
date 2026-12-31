@@ -1,22 +1,26 @@
 #!/usr/bin/env node
-// Uploads pre-processed 500 m Geo3D LoD2 tiles (scripts/geo3d_tiles.py OUT) to the read-only R2 bucket
-// taskukodu-geo3d (EU), putting v1/manifest.json last so a partial upload never advertises completion.
+// Uploads pre-processed Geo3D LoD2 tiles (scripts/geo3d_tiles.py OUT) to the read-only R2 bucket taskukodu-geo3d (EU):
+// v2/ and then v1/, each with its manifest last so a partial upload never advertises completion. A house is chosen from v1/ and
+// its link read from v2/, so what is new is in v2/ first.
 //
 // Direct AWS SigV4 PUTs to the Cloudflare R2 EU S3 endpoint (https://<account-id>.eu.r2.cloudflarestorage.com),
 // which has no cap like the 1,100 requests in 5 minutes of Cloudflare's REST API. Reads R2_ACCOUNT_ID (or
 // CLOUDFLARE_ACCOUNT_ID), R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY from the environment. Refuses a set with
 // under 95 % of the live manifest's buildings unless --allow-shrink is given.
 //
+//   --only-v2  Uploads v2/ alone, beside the live v1/, and only when it is made of the very buildings that v1/ has: links that
+//              people have sent open the same house from either.
 //   --check  Reads the live v1/manifest.json and puts the same bytes back, so a key that cannot
 //            write fails before an hour of building rather than after it.
 //
-// Usage: node scripts/geo3d-upload.mjs OUT [--dry-run] [--allow-shrink] [--concurrency N]
+// Usage: node scripts/geo3d-upload.mjs OUT [--only-v2] [--dry-run] [--allow-shrink] [--concurrency N]
 //        node scripts/geo3d-upload.mjs --check
 import { createHash, createHmac } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 const BUCKET = 'taskukodu-geo3d';
 const DEFAULT_CONCURRENCY = 32;
@@ -26,20 +30,22 @@ const TIMEOUT_MS = 30_000;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_MS = 250;
 const MAX_RETRY_AFTER_MS = 30_000;
-const MANIFEST_KEY = 'v1/manifest.json';
+const manifestKey = (form) => `${form}/manifest.json`;
 const MIN_SHRINK_RATIO = 0.95;
+/** How many live tiles are read before v2/ goes up alone. */
+const SAMPLES = 200;
 const USAGE =
-  'usage: node scripts/geo3d-upload.mjs OUT [--dry-run] [--allow-shrink] [--concurrency N]\n' +
+  'usage: node scripts/geo3d-upload.mjs OUT [--only-v2] [--dry-run] [--allow-shrink] [--concurrency N]\n' +
   '       node scripts/geo3d-upload.mjs --check';
 
-export function collectTiles(outDir) {
-  const v1 = join(outDir, 'v1');
-  if (!existsSync(v1)) throw new Error(`missing ${v1}`);
-  const tiles = readdirSync(v1)
+export function collectTiles(outDir, form = 'v1') {
+  const dir = join(outDir, form);
+  if (!existsSync(dir)) throw new Error(`missing ${dir}`);
+  const tiles = readdirSync(dir)
     .filter((name) => /^\d+_\d+\.json\.gz$/.test(name))
     .sort()
-    .map((name) => ({ key: `v1/${name}`, file: join(v1, name) }));
-  const manifest = join(outDir, MANIFEST_KEY);
+    .map((name) => ({ key: `${form}/${name}`, file: join(dir, name) }));
+  const manifest = join(outDir, manifestKey(form));
   if (!existsSync(manifest)) throw new Error(`missing ${manifest}`);
   return { tiles, manifest };
 }
@@ -49,6 +55,7 @@ export function parseArgs(argv) {
   let dryRun = false;
   let check = false;
   let allowShrink = false;
+  let onlyV2 = false;
   let concurrency = DEFAULT_CONCURRENCY;
   let help = false;
 
@@ -62,6 +69,8 @@ export function parseArgs(argv) {
       check = true;
     } else if (arg === '--allow-shrink') {
       allowShrink = true;
+    } else if (arg === '--only-v2') {
+      onlyV2 = true;
     } else if (arg === '--concurrency' || arg.startsWith('--concurrency=')) {
       const raw = arg === '--concurrency' ? argv[++i] : arg.slice('--concurrency='.length);
       if (raw === undefined || !/^\d+$/.test(raw)) {
@@ -81,7 +90,8 @@ export function parseArgs(argv) {
     }
   }
   if (check && (out !== null || dryRun)) throw new Error('--check takes no OUT or --dry-run');
-  return { out, dryRun, check, allowShrink, concurrency, help };
+  if (onlyV2 && allowShrink) throw new Error('--only-v2 takes no --allow-shrink: it has the live buildings or it is refused');
+  return { out, dryRun, check, allowShrink, onlyV2, concurrency, help };
 }
 
 export function buildR2EuEndpoint(accountId) {
@@ -214,7 +224,7 @@ function isRetryableStatus(status) {
   return status === 408 || status === 429 || status >= 500;
 }
 
-/** Sends one signed S3 request with retries; a GET answers 404 with null, any other failure throws. */
+/** Sends one signed S3 request with retries; a GET answers with the bytes, 404 with null, any other failure throws. */
 async function sendS3({
   method,
   endpoint,
@@ -233,6 +243,8 @@ async function sendS3({
     let res;
     try {
       res = await fetchFn(url.href, { method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      // here, so that a connection lost in the middle of it is tried again too
+      if (method === 'GET' && res.ok) return Buffer.from(await res.arrayBuffer());
     } catch (err) {
       if (attempt === MAX_ATTEMPTS) {
         const cause = err instanceof Error ? (err.cause?.code ?? err.cause?.message ?? err.message) : String(err);
@@ -264,22 +276,21 @@ export async function putObjectS3(opts) {
 
 /** The object's bytes, or null when the key does not exist. */
 export async function getObjectS3(opts) {
-  const res = await sendS3({ ...opts, method: 'GET' });
-  return res === null ? null : Buffer.from(await res.arrayBuffer());
+  return sendS3({ ...opts, method: 'GET' });
 }
 
-function parseManifest(bytes, where) {
+function parseManifest(bytes, where, form = 'v1') {
   try {
     return JSON.parse(bytes.toString('utf8'));
   } catch {
-    throw new Error(`${where} ${MANIFEST_KEY} is not JSON`);
+    throw new Error(`${where} ${manifestKey(form)} is not JSON`);
   }
 }
 
 /** The live manifest's bytes and parsed content, or null when the bucket has none. */
-async function readLiveManifest({ config, fetchFn, sleepFn }) {
-  const bytes = await getObjectS3({ ...config, key: MANIFEST_KEY, fetchFn, sleepFn });
-  return bytes === null ? null : { bytes, manifest: parseManifest(bytes, 'the live') };
+async function readLiveManifest({ config, form = 'v1', fetchFn, sleepFn }) {
+  const bytes = await getObjectS3({ ...config, key: manifestKey(form), fetchFn, sleepFn });
+  return bytes === null ? null : { bytes, manifest: parseManifest(bytes, 'the live', form) };
 }
 
 /**
@@ -289,12 +300,12 @@ async function readLiveManifest({ config, fetchFn, sleepFn }) {
 export async function checkS3({ config, fetchFn = fetch, sleepFn = defaultSleep, log = console.log }) {
   const live = await readLiveManifest({ config, fetchFn, sleepFn });
   if (live === null) {
-    log(`geo3d-upload: no ${MANIFEST_KEY} in ${BUCKET} yet, nothing written`);
+    log(`geo3d-upload: no ${manifestKey('v1')} in ${BUCKET} yet, nothing written`);
     return null;
   }
   const { buildingCount, generatedAt } = live.manifest;
   log(`geo3d-upload: live set has ${String(buildingCount)} buildings, generated ${String(generatedAt)}`);
-  await putObjectS3({ ...config, key: MANIFEST_KEY, body: live.bytes, contentType: 'application/json', fetchFn, sleepFn });
+  await putObjectS3({ ...config, key: manifestKey('v1'), body: live.bytes, contentType: 'application/json', fetchFn, sleepFn });
   log('geo3d-upload: the R2 key can read and write');
   return live.manifest;
 }
@@ -307,7 +318,7 @@ export function assertNoShrink({ localCount, live, allowShrink }) {
   if (allowShrink || live === null) return;
   const liveCount = live.buildingCount;
   if (typeof liveCount !== 'number') {
-    throw new Error(`the live ${MANIFEST_KEY} has no buildingCount; --allow-shrink overrides`);
+    throw new Error(`the live manifest has no buildingCount; --allow-shrink overrides`);
   }
   if (typeof localCount !== 'number' || localCount < liveCount * MIN_SHRINK_RATIO) {
     throw new Error(
@@ -317,9 +328,35 @@ export function assertNoShrink({ localCount, live, allowShrink }) {
   }
 }
 
+/** A tile's JSON, whether or not `fetch` has unpacked it on the way. */
+const textOf = (bytes) => (bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes);
+
+/**
+ * Throws unless the freshly built v1/ is the live one: the same manifest but for when it was made, and the same bytes in tiles
+ * from all over it. A newer archive has other buildings, and a v2/ of those would open other houses than the live v1/ does.
+ */
+export async function assertSameAsLive({ tiles, manifest, packed, config, fetchFn = fetch, sleepFn = defaultSleep }) {
+  const built = parseManifest(await readFile(manifest), 'the new');
+  const live = await readLiveManifest({ config, fetchFn, sleepFn });
+  if (live === null) throw new Error('there is no live v1/manifest.json to hold v2/ against');
+  for (const k of new Set([...Object.keys(built), ...Object.keys(live.manifest)])) {
+    if (k !== 'generatedAt' && built[k] !== live.manifest[k]) throw new Error(`refusing to upload v2/: ${k} of its v1/ is ${String(built[k])}, of the live one ${String(live.manifest[k])}`);
+  }
+  const { buildingCount } = parseManifest(await readFile(packed), 'the new', 'v2');
+  if (buildingCount !== built.buildingCount) {
+    throw new Error(`refusing to upload v2/: it has ${String(buildingCount)} buildings, v1/ ${String(built.buildingCount)}`);
+  }
+  const apart = Math.max(1, Math.floor(tiles.length / SAMPLES));
+  for (const { key, file } of tiles.filter((_, k) => k % apart === 0)) {
+    const there = await getObjectS3({ ...config, key, fetchFn, sleepFn });
+    if (there === null || !textOf(there).equals(textOf(await readFile(file)))) throw new Error(`refusing to upload v2/: ${key} is not what is live`);
+  }
+}
+
 export async function uploadTilesS3({
   tiles,
   manifest,
+  form = 'v1',
   config,
   allowShrink = false,
   concurrency = DEFAULT_CONCURRENCY,
@@ -328,9 +365,9 @@ export async function uploadTilesS3({
   sleepFn = defaultSleep,
 }) {
   const manifestBytes = await readFile(manifest);
-  const live = await readLiveManifest({ config, fetchFn, sleepFn });
+  const live = await readLiveManifest({ config, form, fetchFn, sleepFn });
   assertNoShrink({
-    localCount: parseManifest(manifestBytes, 'the new').buildingCount,
+    localCount: parseManifest(manifestBytes, 'the new', form).buildingCount,
     live: live?.manifest ?? null,
     allowShrink,
   });
@@ -358,7 +395,7 @@ export async function uploadTilesS3({
 
   await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
   if (firstError) throw firstError;
-  await put(MANIFEST_KEY, manifestBytes);
+  await put(manifestKey(form), manifestBytes);
 }
 
 function formatDuration(seconds) {
@@ -407,6 +444,7 @@ async function main() {
     console.log(`  --allow-shrink   Upload a set with under ${String(MIN_SHRINK_RATIO * 100)} % of the live buildings`);
     console.log('  --check          Read the live manifest and write it back, to prove the S3 key before a build');
     console.log(`  --concurrency N  Parallel S3 PUTs (default ${String(DEFAULT_CONCURRENCY)}, max ${String(MAX_CONCURRENCY)})`);
+    console.log('  --only-v2        Upload v2/ alone, refused unless it is made of the buildings that the live v1/ has');
     console.log('  --dry-run        Validate tile directory and print upload plan without uploading');
     process.exit(0);
   }
@@ -419,30 +457,41 @@ async function main() {
     process.exit(2);
   }
 
-  const { tiles, manifest } = collectTiles(opts.out);
+  const sets = (opts.onlyV2 ? ['v2'] : ['v2', 'v1']).map((form) => ({ form, ...collectTiles(opts.out, form) }));
+  const all = sets.map(({ form, tiles }) => `${String(tiles.length)} of ${form}`).join(', ');
   if (opts.dryRun) {
     const accountId = accountIdFrom(process.env);
     const target = accountId ? `${buildR2EuEndpoint(accountId)}/${BUCKET}` : `https://<account-id>.eu.r2.cloudflarestorage.com/${BUCKET}`;
     console.log(
-      `geo3d-upload: ${String(tiles.length)} tiles via S3 (concurrency ${String(opts.concurrency)}) -> ${target} (dry run)`,
+      `geo3d-upload: tiles via S3, ${all} (concurrency ${String(opts.concurrency)}) -> ${target} (dry run)`,
     );
     process.exit(0);
   }
   const config = resolveS3Config(process.env);
   console.log(
-    `geo3d-upload: ${String(tiles.length)} tiles via S3 (concurrency ${String(opts.concurrency)}) -> ${config.endpoint}/${BUCKET}`,
+    `geo3d-upload: tiles via S3, ${all} (concurrency ${String(opts.concurrency)}) -> ${config.endpoint}/${BUCKET}`,
   );
-  const startMs = Date.now();
-  await uploadTilesS3({
-    tiles,
-    manifest,
-    config,
-    allowShrink: opts.allowShrink,
-    concurrency: opts.concurrency,
-    onProgress: createProgressReporter(),
-  });
-  const elapsed = formatDuration((Date.now() - startMs) / 1000);
-  console.log(`geo3d-upload: uploaded ${String(tiles.length)} tiles + v1/manifest.json in ${elapsed}`);
+  if (opts.onlyV2) await assertSameAsLive({ ...collectTiles(opts.out), packed: sets[0].manifest, config });
+  for (const { form, tiles, manifest } of sets) {
+    const startMs = Date.now();
+    try {
+      await uploadTilesS3({
+        tiles,
+        manifest,
+        form,
+        config,
+        // v2/ alone has been held against the live v1/ already, also when it finishes what an allowed shrink began
+        allowShrink: opts.allowShrink || opts.onlyV2,
+        concurrency: opts.concurrency,
+        onProgress: createProgressReporter(),
+      });
+    } catch (err) {
+      console.error(`geo3d-upload: ${form}/ is not finished, so the live v1/ and v2/ may be of different sets: run it again`);
+      throw err;
+    }
+    const elapsed = formatDuration((Date.now() - startMs) / 1000);
+    console.log(`geo3d-upload: uploaded ${String(tiles.length)} tiles + ${manifestKey(form)} in ${elapsed}`);
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
