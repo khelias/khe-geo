@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkEhr, judgeEhr, type EhrBuildingPayload, type EhrDocument } from '../src/state/ehr.ts';
-import { buildLod1Fallback } from '../src/state/lod1.ts';
+import { buildLod1Fallback, fromRegister } from '../src/state/lod1.ts';
 
 const detached = (over: Partial<NonNullable<NonNullable<EhrBuildingPayload['ehitis']>['ehitiseAndmed']>> = {}): EhrBuildingPayload => ({
   ehitis: {
@@ -101,4 +101,19 @@ it('hands on the record it read, and none when the register is silent', async ()
   const fetchFn = ((url: string) => Promise.resolve(new Response(JSON.stringify(url.includes('/buildingData') ? detached() : [])))) as unknown as typeof fetch;
   expect((await checkEhr('199900001', 1, fetchFn)).record).toEqual(detached());
   expect((await checkEhr('199900001', 1, () => Promise.reject(new Error('offline')))).record).toBeNull();
+});
+
+describe('a house that is only in the register', () => {
+  const pick = { fullAddress: '', shortAddress: 'Männi tee 7-3', ehrCode: '199900001-3', adsOid: 'EE1', koodaadress: '', x: 500256, y: 6500246 };
+
+  it('is a building like the tiles\', in its own middle and with the whole building\'s number', () => {
+    const b = fromRegister(pick, detached());
+    expect(b).toMatchObject({ ehr: '199900001', etak: '199900001', ads: 'EE1', tyyp: 10, x: 500250, y: 6500250, h: 6.8 });
+    expect([...(b?.size ?? [])].sort((p, q) => p - q)).toEqual([6.8, 8, 12]);
+  });
+
+  it('is none without an outline', () => {
+    expect(fromRegister(pick, null)).toBeNull();
+    expect(fromRegister(pick, { ehitis: {} })).toBeNull();
+  });
 });

@@ -9,8 +9,8 @@ Estonian buildings for a web page, from the state's open data: find an address, 
 
 - `scripts/geo3d_tiles.py` cuts the national LoD2 building set of Maa- ja Ruumiamet into tiles of 500 m, which `scripts/geo3d-upload.mjs` puts into an R2 bucket.
 - `@khelias/geo/tiles` answers a tile's request from that bucket in a Cloudflare Worker. The page asks its own site for `/api/eelvaade/v1/<x>_<y>`, so the Worker mounts it there.
-- `@khelias/geo/state/*` asks, from the visitor's own browser, the address search (In-ADS), the building register (EHR), the tiles, and the streets, paved ground and road plots round a house.
-- `@khelias/geo/house/*` works out what the shapes do not say: which walls and roofs belong together, where a front door and windows fit, which side is most likely the front, which lower roof is a porch or a carport. A few of its files make three.js shapes, so `three` is an optional peer dependency.
+- `@khelias/geo/state/*` asks, from the visitor's own browser, the address search (In-ADS), the building register (EHR), whose outline stands in for a missing shape, the tiles, and the streets, paved ground and road plots round a house.
+- `@khelias/geo/house/*` works out what the shapes do not say: which walls and roofs belong together, where a front door and windows fit, which side is most likely the front, which lower roof is a porch or a carport, and what a touch on a door, a window or such a roof puts right. A few of its files make three.js shapes, so `three` is an optional peer dependency.
 
 How a house looks, its boards, brick, snow or colours, is left to whoever draws it.
 

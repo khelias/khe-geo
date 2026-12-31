@@ -1,5 +1,7 @@
 import { earclip } from '../house/roof.ts';
-import type { EhrFacts, PreviewModel } from './types.ts';
+import { extractFacts, type EhrBuildingPayload } from './ehr.ts';
+import { wholeCode } from './select.ts';
+import type { AddressPick, EhrFacts, PreviewModel, TileBuilding } from './types.ts';
 
 function cleanRing2(ring: [number, number][]): [number, number][] {
   const out: [number, number][] = [];
@@ -148,5 +150,23 @@ export function buildLod1Fallback(shortAddress: string, facts: EhrFacts): Previe
     roofs,
     fascia,
     footprint,
+  };
+}
+
+/** The register's outline with a flat roof, as a building of the tiles, for a house that the state's 3D shapes do not have. */
+export function fromRegister(pick: AddressPick, record: EhrBuildingPayload | null): TileBuilding | null {
+  const facts = record && extractFacts(record);
+  const m = facts && buildLod1Fallback(pick.shortAddress, facts);
+  if (!m) return null;
+  // its middle, as in the tiles; the address may point at its door
+  const middle = (i: 0 | 1) => {
+    const along = (facts.footprintRing ?? []).map((p) => p[i]);
+    return (Math.min(...along) + Math.max(...along)) / 2;
+  };
+  const { northDeg, roofFaces, size, walls, wallAo, sokkel, roofs, fascia, footprint } = m;
+  const code = wholeCode(pick.ehrCode);
+  return {
+    etak: code, ehr: code, ads: pick.adsOid, tyyp: 10, als: '', x: middle(0), y: middle(1), h: m.height,
+    northDeg, roofFaces, size, walls, wallAo, sokkel, roofs, fascia, footprint,
   };
 }
