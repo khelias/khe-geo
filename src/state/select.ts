@@ -1,6 +1,6 @@
 import { fetchJson } from './inads.ts';
 import { unpack, type PackedBuilding } from './packed.ts';
-import type { AddressPick, PreviewModel, TileBuilding, TilePayload } from './types.ts';
+import type { AddressPick, Box, PreviewModel, TileBuilding, TilePayload } from './types.ts';
 
 export const TILE_SIZE_M = 500;
 /** The tiles' forms and the side of a square in each: `v2` is packed, for a page that a slow network has to bring soon. */
@@ -100,7 +100,8 @@ export function toPreviewModel(shortAddress: string, main: TileBuilding): Previe
 
 /** Fetches the relevant tile(s) from `/api/eelvaade/<form>/<tx>_<ty>` and returns their buildings, and
  * whether every tile answered: if not, a house that is missing may still have a shape. `v2` is for a point that is a
- * building's middle, as a link has it: an address may have its largest home further away than the small squares reach. */
+ * building's middle, as a link has it: an address may have its largest home further away than the small squares reach.
+ * `beside` are the buildings of other squares that reach into these, by their boxes alone; a large tile has them all itself. */
 export async function fetchTileBuildings(
   pick: Pick<AddressPick, 'x' | 'y'>,
   fetchFn: typeof fetch = fetch,
@@ -108,16 +109,24 @@ export async function fetchTileBuildings(
   margin?: number,
   timeoutMs = BESIDE_MS,
   form: TileForm = 'v1',
-): Promise<{ buildings: TileBuilding[]; whole: boolean }> {
+): Promise<{ buildings: TileBuilding[]; beside: Box[]; whole: boolean }> {
   const keys = tileKeysFor(pick.x, pick.y, margin, form);
+  // the small squares that together are the large tile of the point are waited for as long as that tile
+  const large = ([tx, ty]: readonly [number, number]) => (form === 'v2' ? `${String(tx >> 1)}_${String(ty >> 1)}` : `${String(tx)}_${String(ty)}`);
+  const own = keys[0] && large(keys[0]);
   const tiles = await Promise.all(
-    keys.map(([tx, ty], i) =>
-      fetchJson<TilePayload<TileBuilding | PackedBuilding>>(`/api/eelvaade/${form}/${String(tx)}_${String(ty)}`, fetchFn, signal, i === 0 ? timeoutMs : BESIDE_MS),
+    keys.map((key) =>
+      fetchJson<TilePayload<TileBuilding | PackedBuilding>>(`/api/eelvaade/${form}/${String(key[0])}_${String(key[1])}`, fetchFn, signal, large(key) === own ? timeoutMs : BESIDE_MS),
     ),
   );
+  // every large tile has its small squares, also the empty ones: where one is missing, the large one is asked
+  if (form === 'v2' && tiles[0] === 404) return fetchTileBuildings(pick, fetchFn, signal, margin, timeoutMs);
   const buildings: TileBuilding[] = [];
+  const beside: Box[] = [];
   for (const t of tiles) {
-    if (t && t !== 404 && Array.isArray(t.buildings)) for (const b of t.buildings) buildings.push('p' in b ? unpack(b) : b);
+    if (!t || t === 404 || !Array.isArray(t.buildings)) continue;
+    for (const b of t.buildings) buildings.push('p' in b ? unpack(b) : b);
+    for (const [x, y, width, depth, northDeg] of t.beside ?? []) beside.push({ x, y, size: [width, 0, depth], northDeg });
   }
-  return { buildings, whole: !tiles.includes(null) };
+  return { buildings, beside, whole: !tiles.includes(null) };
 }

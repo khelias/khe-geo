@@ -107,9 +107,15 @@ class Geo3dTilesTest(unittest.TestCase):
             g.write_fixture_set(Path(tmp))
             self.assertEqual([p.name for p in sorted((Path(tmp) / "v2").glob("*.gz"))], ["2000_26000.json.gz", "2000_26001.json.gz", "2001_26000.json.gz", "2001_26001.json.gz"])
             empty = json.loads(gzip.decompress((Path(tmp) / "v2" / "2000_26000.json.gz").read_bytes()))
-            self.assertEqual(empty, {"v": 2, "tx": 2000, "ty": 26000, "buildings": []})
+            self.assertEqual(empty, {"v": 2, "tx": 2000, "ty": 26000, "buildings": [], "beside": [[500250.0, 6500250.0, 12.0, 8.0, 0]]})
             manifest = json.loads((Path(tmp) / "v2" / "manifest.json").read_text())
             self.assertEqual((manifest["v"], manifest["tileSizeM"], manifest["buildingCount"]), (2, 250, 2))
+
+    def test_a_building_reaches_into_the_squares_beside_its_own(self) -> None:
+        # 30 m long, its middle 10 m west of the square 2001_26001, or 25 m
+        self.assertTrue(g.reaches([500240.0, 6500300.0, 30.0, 8.0, 0], 2001, 26001))
+        self.assertFalse(g.reaches([500225.0, 6500300.0, 30.0, 8.0, 0], 2001, 26001))
+        self.assertFalse(g.reaches([500240.0, 6500300.0, 30.0, 8.0, 0], 2001, 26000))
 
     def test_build_tiles_in_a_pool_matches_a_serial_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

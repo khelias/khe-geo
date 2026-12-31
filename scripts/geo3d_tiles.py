@@ -33,6 +33,8 @@ from pathlib import Path
 TILE_SIZE_M = 500
 # half of it, so that a small square lies in one large one
 SMALL_TILE_SIZE_M = 250
+# how far out of a small square its glass and the pixels of its trees may still look
+BESIDE_M = 5
 # the triangles of a building, in the order `pack` counts them
 PARTS = ("walls", "sokkel", "roofs", "fascia")
 CHUNK_SIZE = 64
@@ -525,19 +527,29 @@ def pack(rec: dict) -> dict:
     return {**plain, "n": counts, "p": steps, "i": back}
 
 
+def reaches(box: list[float], tx: int, ty: int) -> bool:
+    """Whether a building may stand on or within BESIDE_M of the small square, by the circle round its box."""
+    x, y, width, depth, _ = box
+    west, south = tx * SMALL_TILE_SIZE_M, ty * SMALL_TILE_SIZE_M
+    dx = max(west - x, 0.0, x - west - SMALL_TILE_SIZE_M)
+    dy = max(south - y, 0.0, y - south - SMALL_TILE_SIZE_M)
+    return math.hypot(dx, dy) <= math.hypot(width, depth) / 2 + BESIDE_M
+
+
 def tile_coords(easting: float, northing: float, size: int = TILE_SIZE_M) -> tuple[int, int]:
     return (math.floor(easting / size), math.floor(northing / size))
 
 
 def tile_line(raw: tuple) -> tuple[int, int, str] | None:
-    """One building's tile and what the shard keeps of it: its small tile and its JSON in both forms, with tabs between, which
-    JSON never holds. None when `build_record` drops it (runs in the workers)."""
+    """One building's tile and what the shard keeps of it: its small tile, its box on the ground and its JSON in both forms, with
+    tabs between, which JSON never holds. None when `build_record` drops it (runs in the workers)."""
     rec = record_from_raw(raw)
     if rec is None:
         return None
     tx, ty = tile_coords(rec["x"], rec["y"])
     small = "_".join(map(str, tile_coords(rec["x"], rec["y"], SMALL_TILE_SIZE_M)))
-    return tx, ty, "\t".join((small, json.dumps(rec, separators=(",", ":")), json.dumps(pack(rec), separators=(",", ":"))))
+    box = [rec["x"], rec["y"], rec["size"][0], rec["size"][2], rec["northDeg"]]
+    return tx, ty, "\t".join((small, *(json.dumps(part, separators=(",", ":")) for part in (box, rec, pack(rec)))))
 
 
 def imap_batched(pool, fn, items, batch_size: int):
@@ -573,8 +585,8 @@ def build_tiles(
     for form in sizes:
         (out_dir / f"v{form}").mkdir(parents=True, exist_ok=True)
 
-    def write_tile(form: int, tx: int, ty: int, buildings: list[str]) -> None:
-        payload = f'{{"v":{form},"tx":{tx},"ty":{ty},"buildings":[{",".join(buildings)}]}}'.encode("utf-8")
+    def write_tile(form: int, tx: int, ty: int, buildings: list[str], beside: str = "") -> None:
+        payload = f'{{"v":{form},"tx":{tx},"ty":{ty},"buildings":[{",".join(buildings)}]{beside}}}'.encode("utf-8")
         gz = gzip.compress(payload, compresslevel=9, mtime=0)
         (out_dir / f"v{form}" / f"{tx}_{ty}.json.gz").write_bytes(gz)
         sizes[form].append(len(gz))
@@ -631,16 +643,20 @@ def build_tiles(
                     tiles.setdefault((int(tx_s), int(ty_s)), []).append(kept)
             for (tx, ty), kept_here in sorted(tiles.items()):
                 large: list[str] = []
+                boxes: list[tuple[tuple[int, int], str]] = []
                 # all four, an empty one too: an upload deletes nothing, so a square whose last house is gone has to be written over
                 small: dict[tuple[int, int], list[str]] = {(tx * 2 + i, ty * 2 + j): [] for i in (0, 1) for j in (0, 1)}
                 for kept in kept_here:
-                    key, rec_json, packed_json = kept.split("\t")
+                    key, box_json, rec_json, packed_json = kept.split("\t")
                     large.append(rec_json)
                     sx, sy = key.split("_")
                     small[int(sx), int(sy)].append(packed_json)
+                    boxes.append(((int(sx), int(sy)), box_json))
                 write_tile(1, tx, ty, large)
-                for (sx, sy), packed in sorted(small.items()):
-                    write_tile(2, sx, sy, packed)
+                for square, packed in sorted(small.items()):
+                    # the large tile says of every house in it where it stands: who tells trees from roofs needs those that reach in here
+                    beside = [box for own, box in boxes if own != square and reaches(json.loads(box), *square)]
+                    write_tile(2, *square, packed, f',"beside":[{",".join(beside)}]')
 
     generated_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifests = {

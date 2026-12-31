@@ -85,6 +85,7 @@ describe('tile selection', () => {
           return Promise.resolve(new Response('{}', { status: 404 }));
         }
       }) as typeof fetch;
+      // near the edge, so that the square beside is asked for too; the house reaches into that one
       const at = { x: 500264, y: 6500275 };
       const large = await fetchTileBuildings(at, fetchFn);
       const small = await fetchTileBuildings(at, fetchFn, undefined, undefined, undefined, 'v2');
@@ -92,9 +93,29 @@ describe('tile selection', () => {
       expect(large.buildings).toHaveLength(2);
       // whole centimetres have no -0, and none is seen in a shape
       const plus = (b: TileBuilding) => JSON.parse(JSON.stringify(b)) as TileBuilding;
-      expect(small).toEqual({ whole: true, buildings: large.buildings.map((b) => ({ ...plus(b), wallAo: [], footprint: [] })) });
+      expect(small).toEqual({ whole: true, beside: [{ x: 500250, y: 6500250, size: [12, 0, 8], northDeg: 0 }], buildings: large.buildings.map((b) => ({ ...plus(b), wallAo: [], footprint: [] })) });
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
+  });
+
+  it('asks the large tile where the small square of the point is missing', async () => {
+    const asked: string[] = [];
+    const fetchFn = ((url: string) => {
+      asked.push(url.replace('/api/eelvaade/', ''));
+      return Promise.resolve(url.includes('/v1/') ? new Response('{"buildings":[{"ehr":"1"}]}') : new Response('{}', { status: 404 }));
+    }) as typeof fetch;
+    const { buildings, whole } = await fetchTileBuildings({ x: 500375, y: 6500375 }, fetchFn, undefined, undefined, undefined, 'v2');
+    expect([asked, buildings.map((b) => b.ehr), whole]).toEqual([['v2/2001_26001', 'v1/1000_13000'], ['1'], true]);
+  });
+
+  it('waits for all the small squares of one large tile as long as it was told to', async () => {
+    const silent = ((_: string, init?: RequestInit) => new Promise((_done, fail) => {
+      init?.signal?.addEventListener('abort', () => { fail(new Error('too late')); });
+    })) as typeof fetch;
+    const began = performance.now();
+    // all four at the middle of a large tile: with the usual wait this would take six seconds
+    expect(await fetchTileBuildings({ x: 500250, y: 6500250 }, silent, undefined, undefined, 30, 'v2')).toEqual({ buildings: [], beside: [], whole: false });
+    expect(performance.now() - began).toBeLessThan(2000);
   });
 });

@@ -108,7 +108,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: geo3d-manifest
-          path: ${{ runner.temp }}/tiles/v*/manifest.json
+          # each by its name: a pattern makes the action walk 300,000 tiles, which breaks it
+          path: |
+            ${{ runner.temp }}/tiles/v1/manifest.json
+            ${{ runner.temp }}/tiles/v2/manifest.json
           retention-days: 30
           if-no-files-found: error
 

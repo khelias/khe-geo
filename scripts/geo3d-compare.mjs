@@ -16,7 +16,7 @@ const PARTS = ['walls', 'sokkel', 'roofs', 'fascia'];
 const TOLD = 20;
 
 const tilesIn = (dir) => readdirSync(dir).filter((name) => name.endsWith('.json.gz'));
-const read = (dir, name) => JSON.parse(gunzipSync(readFileSync(join(dir, name)))).buildings;
+const read = (dir, name) => JSON.parse(gunzipSync(readFileSync(join(dir, name))));
 const cellOf = ({ x, y }, side) => `${String(Math.floor(x / side))}_${String(Math.floor(y / side))}`;
 /** What the shapes are looked up by, without the shapes: all of Estonia fits into memory. */
 const plain = (b) => Object.fromEntries(Object.entries(b).filter(([k]) => !PARTS.includes(k) && k !== 'wallAo' && k !== 'footprint'));
@@ -24,6 +24,8 @@ const plain = (b) => Object.fromEntries(Object.entries(b).filter(([k]) => !PARTS
 const sameNumbers = (a, b) => a.length === b.length && a.every((v, k) => v === b[k]);
 const sameBuilding = (a, b) => JSON.stringify(plain(a)) === JSON.stringify(plain(b)) && PARTS.every((part) => sameNumbers(a[part], b[part]));
 /** How far the snow globe looks round a house: the most that its glass reaches (khe-kuul's `glassRadius`). */
+/** and how much further its trees are told from the roofs around: a little less than the builder's BESIDE_M */
+const ROOFS_M = 4;
 const glass = ({ size: [w, h, d] }) => Math.max(EDGE_MARGIN_M, Math.hypot(w, d) / 2 / 0.68, h / 0.86);
 
 /** The differences between the two forms in `out`, in words, and how many buildings were looked up. */
@@ -32,8 +34,10 @@ export function compare(out) {
   const [v1, v2] = [join(out, 'v1'), join(out, 'v2')];
   const large = new Map();
   const small = new Map();
+  /** the boxes of the buildings that reach into a small square from another one */
+  const beside = new Map();
   for (const name of tilesIn(v1)) {
-    const whole = read(v1, name);
+    const whole = read(v1, name).buildings;
     const light = new Map(whole.map((b) => [b, plain(b)]));
     // in the order of the tile itself: of two that fit as well the first is taken
     large.set(name.slice(0, -'.json.gz'.length), [...light.values()]);
@@ -44,7 +48,9 @@ export function compare(out) {
       const buildings = filled.get(cell) ?? [];
       let packed = [];
       try {
-        packed = read(v2, `${cell}.json.gz`).map(unpack);
+        const square = read(v2, `${cell}.json.gz`);
+        packed = square.buildings.map(unpack);
+        beside.set(cell, square.beside.map(([x, y, w, d, northDeg]) => ({ x, y, size: [w, 0, d], northDeg })));
       } catch (e) {
         wrong.push(`v2/${cell}: ${e.message}`);
       }
@@ -56,7 +62,9 @@ export function compare(out) {
   if (extra !== 0) wrong.push(`v2 has ${String(extra)} more squares than four for each of v1`);
 
   const id = (b) => (b ? `${b.etak} ${b.ehr} ${String(b.x)} ${String(b.y)}` : 'none');
-  const round = (form, at, margin) => tileKeysFor(at.x, at.y, margin, form).flatMap(([tx, ty]) => (form === 'v1' ? large : small).get(`${String(tx)}_${String(ty)}`) ?? []);
+  const inTiles = (from, form, at, margin) => tileKeysFor(at.x, at.y, margin, form).flatMap(([tx, ty]) => from.get(`${String(tx)}_${String(ty)}`) ?? []);
+  const round = (form, at, margin) => inTiles(form === 'v1' ? large : small, form, at, margin);
+  const boxed = (b) => [b.x, b.y, b.size[0], b.size[2], b.northDeg].join(' ');
   let looked = 0;
   for (const buildings of large.values()) {
     for (const b of buildings) {
@@ -75,6 +83,8 @@ export function compare(out) {
       const reach = glass(b);
       const inGlass = (form) => round(form, b, reach).filter((o) => Math.hypot(o.x - b.x, o.y - b.y) <= reach).map(id).sort().join();
       if (inGlass('v1') !== inGlass('v2')) wrong.push(`${id(b)} has other neighbours in v2`);
+      const roofs = (all) => [...new Set(all.filter((o) => Math.hypot(o.x - b.x, o.y - b.y) - Math.hypot(o.size[0], o.size[2]) / 2 <= reach + ROOFS_M).map(boxed))].sort().join();
+      if (roofs(round('v1', b, reach)) !== roofs([...round('v2', b, reach), ...inTiles(beside, 'v2', b, reach)])) wrong.push(`${id(b)} has other roofs around it in v2`);
     }
   }
   return { looked, wrong };

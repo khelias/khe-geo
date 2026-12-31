@@ -472,8 +472,15 @@ async function main() {
     `geo3d-upload: tiles via S3, ${all} (concurrency ${String(opts.concurrency)}) -> ${config.endpoint}/${BUCKET}`,
   );
   if (opts.onlyV2) await assertSameAsLive({ ...collectTiles(opts.out), packed: sets[0].manifest, config });
+  else {
+    // before the first tile of either: v2/, which goes first, may have no live manifest of its own to be held against
+    const { buildingCount } = parseManifest(await readFile(collectTiles(opts.out).manifest), 'the new');
+    assertNoShrink({ localCount: buildingCount, live: (await readLiveManifest({ config }))?.manifest ?? null, allowShrink: opts.allowShrink });
+  }
   for (const { form, tiles, manifest } of sets) {
     const startMs = Date.now();
+    const report = createProgressReporter();
+    let begun = false;
     try {
       await uploadTilesS3({
         tiles,
@@ -483,10 +490,13 @@ async function main() {
         // v2/ alone has been held against the live v1/ already, also when it finishes what an allowed shrink began
         allowShrink: opts.allowShrink || opts.onlyV2,
         concurrency: opts.concurrency,
-        onProgress: createProgressReporter(),
+        onProgress: (done) => {
+          begun = true;
+          report(done);
+        },
       });
     } catch (err) {
-      console.error(`geo3d-upload: ${form}/ is not finished, so the live v1/ and v2/ may be of different sets: run it again`);
+      if (begun) console.error(`geo3d-upload: ${form}/ is not finished, so the live v1/ and v2/ may be of different sets: run it again`);
       throw err;
     }
     const elapsed = formatDuration((Date.now() - startMs) / 1000);

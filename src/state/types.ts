@@ -30,11 +30,16 @@ export interface TileBuilding {
   footprint: [number, number, number, number][];
 }
 
+/** Where a building stands and how far it reaches on the ground. */
+export type Box = Pick<TileBuilding, 'x' | 'y' | 'size' | 'northDeg'>;
+
 export interface TilePayload<Building = TileBuilding> {
   v: number;
   tx: number;
   ty: number;
   buildings: Building[];
+  /** of `v2/`: the buildings that reach into the square with their middle in another one, as x, y, width, depth and northDeg */
+  beside?: [number, number, number, number, number][];
 }
 
 export interface PreviewModel {
