@@ -18,6 +18,9 @@ export interface EhrFeature {
   klNimetus?: string;
 }
 
+interface EhrPart { liik?: string }
+interface EhrBody { ehitiseOsad?: { ehitiseOsa?: EhrPart | EhrPart[] } | null }
+
 export interface EhrBuildingPayload {
   ehitis?: {
     ehitiseAndmed?: {
@@ -37,8 +40,12 @@ export interface EhrBuildingPayload {
     ehitiseKasutusotstarbed?: {
       kasutusotstarve?: { kaosKood?: string }[];
     };
+    /** its buildings, each with the homes in it; `K` is a dwelling */
+    ehitiseKehand?: { kehand?: EhrBody | EhrBody[] };
     ehitiseKujud?: {
       ruumikuju?: {
+        kujuJnr?: string | number | null;
+        pindala?: string | number | null;
         geometry?: {
           type?: string;
           coordinates?: unknown;

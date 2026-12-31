@@ -7,7 +7,8 @@ import { doorOn, isPorch, isSmall, wallsOf, type DoorSpot, type Wall } from './s
 /** Quarters of a turn from the side that looks along z: z, x, -z and -x in the house's own metres. */
 export type Side = 0 | 1 | 2 | 3;
 const SIDES: readonly Side[] = [0, 1, 2, 3];
-const WAY = [[0, 1], [1, 0], [0, -1], [-1, 0]] as const;
+/** The way that each of them looks, x and z. */
+export const WAY = [[0, 1], [1, 0], [0, -1], [-1, 0]] as const;
 
 type Point = readonly [number, number];
 type Shape = Pick<TileBuilding, 'x' | 'y' | 'northDeg' | 'size' | 'walls'>;
