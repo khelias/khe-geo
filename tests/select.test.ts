@@ -42,4 +42,20 @@ describe('tile selection', () => {
     expect(pickBuilding([a], { ehrCode: '', adsOid: '', x: 500300, y: 6500250 })).toBeNull();
   });
 
+  it('finds the building of a home in it by the first half of its number, however far its middle is', () => {
+    const near = bldg({ ehr: '199900002', ads: 'EE99900002', x: 500270, y: 6500250 });
+    const front = bldg({ ehr: '199900001', x: 500250, y: 6500250 });
+    const back = bldg({ ehr: '199900001-2', ads: '', x: 500290, y: 6500250 });
+    const home = { ehrCode: '199900001-3033345', adsOid: 'ER99900003' };
+    expect(pickBuilding([near, front], { ...home, x: 500272, y: 6500250 })).toBe(front);
+    expect(pickBuilding([near, front, back], { ...home, x: 500280, y: 6500250 })).toBe(back);
+    // the part that it stands in, not a short one whose middle is nearer
+    const long = bldg({ ehr: '199900001', x: 500250, y: 6500250, size: [40, 6, 8] });
+    const short = bldg({ ehr: '199900001-2', ads: '', x: 500275, y: 6500250, size: [10, 6, 8] });
+    expect(pickBuilding([short, long], { ...home, x: 500268, y: 6500250 })).toBe(long);
+    const north = { ...long, northDeg: 90 };
+    expect(pickBuilding([short, north], { ...home, x: 500250, y: 6500268 })).toBe(north);
+    // the whole building's own number is not a part's
+    expect(pickBuilding([near, back], { ehrCode: '199900001', adsOid: '', x: 500271, y: 6500250 })).toBe(near);
+  });
 });

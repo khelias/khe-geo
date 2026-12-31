@@ -3,6 +3,8 @@ import type { AddressPick, PreviewModel, TileBuilding, TilePayload } from './typ
 
 export const TILE_SIZE_M = 500;
 export const EDGE_MARGIN_M = 20;
+/** For a home in a larger building, whose middle may be further away. */
+export const HOME_MARGIN_M = 80;
 const MAX_NEAREST_M = 15;
 /** The tiles beside the pick's own are not waited for longer: a house stands without its further neighbours. */
 const BESIDE_MS = 6000;
@@ -22,10 +24,23 @@ export function tileKeysFor(x: number, y: number, margin = EDGE_MARGIN_M): [numb
   return keys;
 }
 
-/** The building with the address's own number in the building register or the address system. */
+type Point = Pick<AddressPick, 'x' | 'y'>;
+const fromMiddle = (b: TileBuilding, { x, y }: Point): number => Math.hypot(b.x - x, b.y - y);
+/** Metres from a point to the box round a building, none when it is in it. */
+function outside(b: TileBuilding, { x, y }: Point): number {
+  const [east, north, turn] = [x - b.x, y - b.y, (b.northDeg * Math.PI) / 180];
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  return Math.hypot(Math.max(0, Math.abs(east * c + north * s) - b.size[0] / 2), Math.max(0, Math.abs(north * c - east * s) - b.size[2] / 2));
+}
+
+/** The number of the whole building: a home in it, and a part of it on the state's map, have their own after a dash. */
+export const wholeCode = (ehrCode: string): string => ehrCode.split('-', 1)[0] ?? '';
+
+/** The building with the address's own number in the building register or the address system; for a home in a larger
+ * building the part of that building nearest to it. */
 export function matchBuilding(
   buildings: readonly TileBuilding[],
-  pick: Pick<AddressPick, 'ehrCode' | 'adsOid'>,
+  pick: Pick<AddressPick, 'ehrCode' | 'adsOid' | 'x' | 'y'>,
 ): TileBuilding | null {
   if (pick.ehrCode) {
     const byEhr = buildings.find((b) => b.ehr === pick.ehrCode);
@@ -35,7 +50,12 @@ export function matchBuilding(
     const byAds = buildings.find((b) => b.ads === pick.adsOid);
     if (byAds) return byAds;
   }
-  return null;
+  // only for a home: the number of a whole building has always meant that building alone, also in links that people have sent
+  if (!pick.ehrCode.includes('-')) return null;
+  const [near] = buildings
+    .filter((b) => wholeCode(b.ehr) === wholeCode(pick.ehrCode))
+    .sort((a, b) => outside(a, pick) - outside(b, pick) || fromMiddle(a, pick) - fromMiddle(b, pick));
+  return near ?? null;
 }
 
 export function pickBuilding(
@@ -47,7 +67,7 @@ export function pickBuilding(
   let best: TileBuilding | null = null;
   let bestScore = Infinity;
   for (const b of buildings) {
-    const dist = Math.hypot(b.x - pick.x, b.y - pick.y);
+    const dist = fromMiddle(b, pick);
     if (dist > MAX_NEAREST_M) continue;
     // Prefer residential/public (`tyyp === 10`) slightly over outbuildings at similar distance
     const score = dist + (b.tyyp === 10 ? 0 : 4);
