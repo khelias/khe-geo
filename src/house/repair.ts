@@ -1,10 +1,10 @@
 // What a touch on the house does while its door or its windows are being put right.
 import { doorUnder, hasDoor, partAt, type LowPart } from './canopy.ts';
-import { before, doorAt, DOOR_STEP, same, standing, touched, windowAt, type Changes, type Fittings, type MoreDoor, type OnWall } from './shape.ts';
+import { before, doorAt, DOOR_STEP, same, standing, touched, windowAt, WINDOWS, fitsKind, type Changes, type Fittings, type MoreDoor, type OnWall } from './shape.ts';
 
 /** How much can be put right on one house where the page says nothing else: windows taken away and as many added, doors
  * beside the front door, and roofs open. A page that keeps less passes its own. */
-export const MOST = { windows: 40, doors: 3, open: 3 };
+export const MOST = { windows: 40, panes: 20, doors: 3, open: 3 };
 
 const at = ({ x, y, z, nx, nz }: OnWall): OnWall => ({ x, y, z, nx, nz });
 /** The door at a decimetre, as it is kept: it stands in one place for who puts it there and who sees it later. */
@@ -116,8 +116,9 @@ export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, mo
   const window = touched(house.windows, spot, house.kind);
   if (window) {
     const own = added.filter((a) => !near(a, window));
-    if (own.length < added.length) return { ...changes, added: own };
-    return gone.length < most ? { ...changes, gone: [...gone, at(window)] } : null;
+    const panes = changes.panes.filter((p) => !near(p, window));
+    if (own.length < added.length) return { ...changes, added: own, panes };
+    return gone.length < most ? { ...changes, gone: [...gone, at(window)], panes } : null;
   }
   // one that was taken away comes back to its very place, instead of any put in its way meanwhile
   const back = (was: OnWall): Changes => ({
@@ -130,4 +131,15 @@ export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, mo
   const by = gone.find((g) => near(g, place));
   if (by) return back(by);
   return added.length < most ? { ...changes, added: [...added, place] } : null;
+}
+
+/** The touched window of this kind, a place in `WINDOWS`; null where there is no window or no room for that kind, or enough of
+ * them are of their own kind already. */
+export function setWindow(house: Fittings, changes: Changes, spot: OnWall, kind: number, most = MOST.panes): Changes | null {
+  const window = touched(house.windows, spot, house.kind);
+  const to = WINDOWS[kind];
+  if (!window || !to || !fitsKind(house, window, to)) return null;
+  const others = changes.panes.filter((p) => !near(p, window));
+  if (to === house.kind) return { ...changes, panes: others };
+  return others.length < most ? { ...changes, panes: [...others, { ...at(window), kind }] } : null;
 }

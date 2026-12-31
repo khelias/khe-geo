@@ -33,6 +33,8 @@ export interface WindowSpot extends OnWall {
   lit: boolean;
   /** on the lowest storey, where the light falls on the snow outside */
   ground: boolean;
+  /** its kind where that is not the house's common one */
+  own?: WindowKind;
 }
 
 /** Places in the globe's lists of walls, windows, doors and door colours; null where nobody has chosen. */
@@ -115,9 +117,11 @@ const PLAIN: WindowKind = { width: 1.4, height: 1.55, sill: 0.8, step: 2.9, post
 
 /** Small, of a farmhouse. */
 const SMALL: WindowKind = { width: 0.85, height: 1, sill: 1.1, step: 2.5, posts: [0], rails: [0] };
+/** A living room's, one light nearly as wide as two of the others. */
+const LARGE: WindowKind = { width: 2.6, height: 1.75, sill: 0.75, step: 4, posts: [], rails: [] };
 
 /** All kinds. A link to a globe holds a place in this list, so a new one goes to the end. */
-export const WINDOWS: readonly WindowKind[] = [SIX, USUAL, WIDE, PLAIN, SMALL];
+export const WINDOWS: readonly WindowKind[] = [SIX, USUAL, WIDE, PLAIN, SMALL, LARGE];
 
 /** The windows that houses got in the year when this one was taken into use. */
 export function windowKind(year: number | null): WindowKind {
@@ -365,8 +369,12 @@ export function doorsOf(walls: readonly Wall[], { door, doors }: Pick<Changes, '
 
 /** The window a touch is on. */
 export function touched<T extends OnWall>(windows: readonly T[], t: OnWall, kind: WindowKind): T | null {
-  return windows.find((w) => same(w, t, kind.width / 2 + 0.2, kind.height / 2 + 0.2)) ?? null;
+  return windows.find((w) => {
+    const { width, height } = kindOf(w, kind);
+    return same(w, t, width / 2 + 0.2, height / 2 + 0.2);
+  }) ?? null;
 }
+const kindOf = (w: OnWall & { own?: WindowKind }, common: WindowKind): WindowKind => w.own ?? common;
 
 const overDoor = (doors: readonly DoorSpot[], wall: Wall, u: number, low: number, kind: WindowKind) =>
   low < DOOR.height + 0.3 && doors.some((d) => d.wall === wall && Math.abs(u - d.u) < (d.width + kind.width) / 2 + 0.35);
@@ -385,16 +393,37 @@ export function windowAt({ walls, windows, storey, doors, kind }: Fittings, t: O
       const [u, low] = [at.u + d, y - kind.height / 2];
       if (!whole(wall, u, kind.width / 2 + 0.2, low, low + kind.height + 0.15) || overDoor(taken, wall, u, low, kind)) continue;
       const place = spot(wall, u, y);
-      if (!windows.some((w) => same(w, place, kind.width + 0.5, kind.height + 0.4))) return place;
+      const meets = (w: WindowSpot) => {
+        const by = kindOf(w, kind);
+        return same(w, place, (kind.width + by.width) / 2 + 0.5, (kind.height + by.height) / 2 + 0.4);
+      };
+      if (!windows.some(meets)) return place;
     }
   }
   return null;
 }
 
+/** Whether a window of the house can be of this kind where it stands: the wall reaches round it, and no door or other window is
+ * in its way. It keeps its middle, by which it is found. */
+export function fitsKind(
+  { walls, windows, doors, kind: common }: { walls: readonly Wall[]; windows: readonly WindowSpot[]; doors: Fittings['doors']; kind: WindowKind }, window: OnWall, kind: WindowKind,
+): boolean {
+  const at = under(walls, window);
+  if (!at) return false;
+  const low = window.y - kind.height / 2;
+  if (!whole(at.wall, at.u, kind.width / 2 + 0.1, low, low + kind.height + 0.1) || overDoor(standing(doors), at.wall, at.u, low, kind)) return false;
+  return !windows.some((w) => {
+    const by = kindOf(w, common);
+    return !same(w, window, NEAR, NEAR) && same(w, window, (kind.width + by.width) / 2 + 0.35, (kind.height + by.height) / 2 + 0.3);
+  });
+}
+/** How near a remembered window is to the one that is meant, metres. */
+const NEAR = 0.6;
+
 /** Rows of windows by storey, only where the whole window is on the wall, none over a door; then what was changed by hand.
  * `was` are the walls before a part was opened: what is left of them keeps its windows where they were. */
 export function windowsOf(
-  b: Pick<TileBuilding, 'etak' | 'tyyp' | 'roofs'>, walls: readonly Wall[], storey: number, doors: readonly DoorSpot[], kind = USUAL, changes: Pick<Changes, 'gone' | 'added'> = NO_CHANGES,
+  b: Pick<TileBuilding, 'etak' | 'tyyp' | 'roofs'>, walls: readonly Wall[], storey: number, doors: readonly DoorSpot[], kind = USUAL, changes: Pick<Changes, 'gone' | 'added'> & Partial<Pick<Changes, 'panes'>> = NO_CHANGES,
   was: readonly Wall[] = walls,
 ): WindowSpot[] {
   const roofAt = roofOver(b.roofs);
@@ -438,6 +467,15 @@ export function windowsOf(
     if (!at || !whole(at.wall, at.u, kind.width / 2 + 0.1, low, low + kind.height) || overDoor(doors, at.wall, at.u, low, kind)) continue;
     const place = spot(at.wall, at.u, t.y);
     if (!spots.some((w) => same(w, place, kind.width, kind.height))) spots.push({ ...place, lit: true, ground: low < 1.6 });
+  }
+  // one that has no room for its kind stays as it is
+  for (const p of changes.panes ?? []) {
+    const own = WINDOWS[p.kind];
+    const w = spots.find((s) => same(s, p, NEAR, NEAR));
+    if (!w || !own || !fitsKind({ walls, windows: spots, doors, kind }, w, own)) continue;
+    // a later one for the same window counts
+    if (own === kind) delete w.own;
+    else w.own = own;
   }
   return spots;
 }
