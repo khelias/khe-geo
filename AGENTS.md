@@ -12,6 +12,9 @@ khe-makett (the shop's address preview) and the snow globe.
   sent each other.** The snow globe's own tests draw old links; run them with the new version
   before it is released.
 - `bash scripts/check.sh` is the whole check; the commit gate and CI run it.
+- `src/house/front.ts` guesses which side has the front door, by weights measured on homes whose
+  door is known (the notes are private). A change of a weight is measured there again. An app keeps
+  what was guessed with what it sends, so a new weight never turns a sent house.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
 - The form of a tile is versioned by its path, `v1/`. A new form is a new path beside it, since

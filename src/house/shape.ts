@@ -203,7 +203,7 @@ export function storeyOf(eaves: number, floors: number | null): number {
 }
 
 /** A small room built out from a longer wall, which old houses have in front of their door. */
-function isPorch(w: Wall, walls: readonly Wall[]): boolean {
+export function isPorch(w: Wall, walls: readonly Wall[]): boolean {
   const wide = w.to - w.from;
   if (wide < 1.6 || wide > 5.6 || w.foot > 0.5) return false;
   // the wall behind it is often in two pieces, one on each side of it
@@ -241,12 +241,34 @@ export function doorOf(walls: readonly Wall[], viewX: number, viewZ: number, oth
     .filter(({ wall, porch, score }) => porch || (score > 1.2 && wall.to - wall.from > 2.4))
     .sort((a, b) => Number(b.porch) - Number(a.porch) || b.score - a.score);
   for (const { wall } of seen) {
-    const [middle, reach] = [(wall.from + wall.to) / 2, Math.max(0, (wall.to - wall.from) / 2 - DOOR.width)];
-    for (let d = 0; d <= reach; d += 0.4) {
-      for (const u of [middle + d, middle - d]) {
-        if (!meets(others, wall, u, DOOR.width) && whole(wall, u, DOOR.width / 2 + 0.2, 0.35, DOOR.height + 0.25)) return { ...spot(wall, u, 0), wall, u, width: DOOR.width };
-      }
+    const door = nearMiddle(wall, others);
+    if (door) return door;
+  }
+  return null;
+}
+
+/** A door as near to the wall's middle as it goes. */
+function nearMiddle(wall: Wall, others: readonly DoorSpot[], free: (u: number) => boolean = () => true): DoorSpot | null {
+  const [middle, reach] = [(wall.from + wall.to) / 2, Math.max(0, (wall.to - wall.from) / 2 - DOOR.width)];
+  for (let d = 0; d <= reach; d += 0.4) {
+    for (const u of [middle + d, middle - d]) {
+      if (!meets(others, wall, u, DOOR.width) && whole(wall, u, DOOR.width / 2 + 0.2, 0.35, DOOR.height + 0.25) && free(u)) return { ...spot(wall, u, 0), wall, u, width: DOOR.width };
     }
+  }
+  return null;
+}
+
+/** The front door on the side that looks this way: in its porch, else on its longest wall. */
+export function doorOn(walls: readonly Wall[], [x, z]: readonly [number, number]): DoorSpot | null {
+  const there = walls
+    .filter((w) => w.nx * x + w.nz * z > 0.94 && w.foot < 0.5)
+    .map((wall) => ({ wall, porch: isPorch(wall, walls) }))
+    .filter(({ wall, porch }) => porch || wall.to - wall.from > 2.4)
+    .sort((a, b) => Number(b.porch) - Number(a.porch) || (b.wall.to - b.wall.from) - (a.wall.to - a.wall.from));
+  for (const { wall } of there) {
+    // nor is it half behind a room beside it
+    const door = nearMiddle(wall, [], (u) => [-0.5, 0, 0.5].every((k) => opens(walls, wall, u + k * DOOR.width)));
+    if (door) return door;
   }
   return null;
 }
