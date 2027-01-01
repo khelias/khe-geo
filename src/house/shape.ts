@@ -92,6 +92,8 @@ export interface WindowKind {
   /** where its bars stand, from the middle, as shares of the width and the height */
   posts: readonly number[];
   rails: readonly number[];
+  /** it stands on the floor, lower than the others, and side by side with its like */
+  floor?: true;
 }
 
 /** What a hand can put right, in the house's own metres. */
@@ -119,9 +121,11 @@ const PLAIN: WindowKind = { width: 1.4, height: 1.55, sill: 0.8, step: 2.9, post
 const SMALL: WindowKind = { width: 0.85, height: 1, sill: 1.1, step: 2.5, posts: [0], rails: [0] };
 /** A living room's, one light nearly as wide as two of the others. */
 const LARGE: WindowKind = { width: 2.6, height: 1.75, sill: 0.75, step: 4, posts: [], rails: [] };
+/** Glass from the floor up, two lights: a terrace door, or several in a row for a glazed terrace. */
+const GLASS: WindowKind = { width: 3.2, height: 2.2, sill: 0.1, step: 4, posts: [0], rails: [], floor: true };
 
 /** All kinds. A link to a globe holds a place in this list, so a new one goes to the end. */
-export const WINDOWS: readonly WindowKind[] = [SIX, USUAL, WIDE, PLAIN, SMALL, LARGE];
+export const WINDOWS: readonly WindowKind[] = [SIX, USUAL, WIDE, PLAIN, SMALL, LARGE, GLASS];
 
 /** The windows that houses got in the year when this one was taken into use. */
 export function windowKind(year: number | null): WindowKind {
@@ -375,9 +379,26 @@ export function touched<T extends OnWall>(windows: readonly T[], t: OnWall, kind
   }) ?? null;
 }
 const kindOf = (w: OnWall & { own?: WindowKind }, common: WindowKind): WindowKind => w.own ?? common;
+/** Whether two are one kind: a page may pass its own copy with another step. */
+export const alike = (a: WindowKind, b: WindowKind) => a.width === b.width && a.height === b.height && a.sill === b.sill;
 
-const overDoor = (doors: readonly DoorSpot[], wall: Wall, u: number, low: number, kind: WindowKind) =>
-  low < DOOR.height + 0.3 && doors.some((d) => d.wall === wall && Math.abs(u - d.u) < (d.width + kind.width) / 2 + 0.35);
+/** The middle of every kind that does not stand on the floor is within 3 cm of this, over its storey's floor. */
+const MIDDLE = 1.6;
+/** How much lower one on the floor has its middle. What is kept of a window, as gone, added or of its own kind, is always as
+ * high as an ordinary one, so that it is found whatever its kind is then. */
+export const lowered = (kind: WindowKind) => (kind.floor ? kind.sill + kind.height / 2 - MIDDLE : 0);
+/** The window as high as one of this kind stands. */
+export function seated<T extends OnWall & { own?: WindowKind }>(window: T, common: WindowKind, kind: WindowKind): T {
+  const up = lowered(kind) - lowered(kindOf(window, common));
+  return up ? { ...window, y: window.y + up } : window;
+}
+/** Wall between two windows; those on the floor stand frame to frame. */
+const between = (a: WindowKind, b: WindowKind) => (a.floor && b.floor ? 0.15 : 0.35);
+
+/** Metres more beside a door for a new window than for one that is there, since a link moves it by up to this much. */
+const ROUNDING = 0.1;
+const overDoor = (doors: readonly DoorSpot[], wall: Wall, u: number, low: number, kind: WindowKind, slack = 0) =>
+  low < DOOR.height + 0.3 && doors.some((d) => d.wall === wall && Math.abs(u - d.u) < (d.width + kind.width) / 2 + 0.35 - slack);
 
 /** A new window by a touched spot, on the height of its storey's other windows; null where none has room. */
 export function windowAt({ walls, windows, storey, doors, kind }: Fittings, t: OnWall): OnWall | null {
@@ -391,7 +412,7 @@ export function windowAt({ walls, windows, storey, doors, kind }: Fittings, t: O
   for (const y of heights) {
     for (const d of aside(0.8)) {
       const [u, low] = [at.u + d, y - kind.height / 2];
-      if (!whole(wall, u, kind.width / 2 + 0.2, low, low + kind.height + 0.15) || overDoor(taken, wall, u, low, kind)) continue;
+      if (!whole(wall, u, kind.width / 2 + 0.2, low, low + kind.height + 0.15) || overDoor(taken, wall, u, low, kind, -ROUNDING)) continue;
       const place = spot(wall, u, y);
       const meets = (w: WindowSpot) => {
         const by = kindOf(w, kind);
@@ -404,18 +425,43 @@ export function windowAt({ walls, windows, storey, doors, kind }: Fittings, t: O
 }
 
 /** Whether a window of the house can be of this kind where it stands: the wall reaches round it, and no door or other window is
- * in its way. It keeps its middle, by which it is found. */
+ * in its way. `window` is one of `windows`, or a place for another. One that `stands` so already may be a little nearer, since a link keeps decimetres. */
 export function fitsKind(
-  { walls, windows, doors, kind: common }: { walls: readonly Wall[]; windows: readonly WindowSpot[]; doors: Fittings['doors']; kind: WindowKind }, window: OnWall, kind: WindowKind,
+  { walls, windows, doors, kind: common }: { walls: readonly Wall[]; windows: readonly WindowSpot[]; doors: Fittings['doors']; kind: WindowKind }, window: OnWall & { own?: WindowKind }, kind: WindowKind,
+  stands = false,
 ): boolean {
   const at = under(walls, window);
   if (!at) return false;
-  const low = window.y - kind.height / 2;
-  if (!whole(at.wall, at.u, kind.width / 2 + 0.1, low, low + kind.height + 0.1) || overDoor(standing(doors), at.wall, at.u, low, kind)) return false;
+  const [to, slack] = [seated(window, common, kind), stands ? ROUNDED : 0];
+  const low = to.y - kind.height / 2;
+  const side = kind.width / 2 + 0.1 - slack;
+  if (!whole(at.wall, at.u, side, low, low + kind.height + 0.1 - slack) || overDoor(standing(doors), at.wall, at.u, low, kind, stands ? slack : -ROUNDING)) return false;
   return !windows.some((w) => {
     const by = kindOf(w, common);
-    return !same(w, window, NEAR, NEAR) && same(w, window, (kind.width + by.width) / 2 + 0.35, (kind.height + by.height) / 2 + 0.3);
+    return w !== window && same(w, to, (kind.width + by.width) / 2 + between(kind, by) - slack, (kind.height + by.height) / 2 + 0.3 - slack);
   });
+}
+
+/** The place nearest to this window's where one of this kind has room without it, as high as an ordinary one. */
+export function roomFor(house: Fittings, window: WindowSpot, kind: WindowKind, reach: number): OnWall | null {
+  const on = under(house.walls, window);
+  if (!on) return null;
+  const rest = { ...house, windows: house.windows.filter((w) => w !== window) };
+  const y = window.y - lowered(kindOf(window, house.kind));
+  for (const d of aside(reach)) {
+    const place = spot(on.wall, on.u + d, y);
+    const seen = { ...place, y: y + lowered(house.kind) };
+    // it is an added window of the common kind first
+    if (fitsKind(rest, seen, kind) && fitsKind(rest, seen, house.kind)) return place;
+  }
+  return null;
+}
+/** Makes a window of this kind. */
+function dress(w: WindowSpot, common: WindowKind, kind: WindowKind): WindowSpot {
+  w.y = seated(w, common, kind).y;
+  if (alike(kind, common)) delete w.own;
+  else w.own = kind;
+  return w;
 }
 /** How near a remembered window is to the one that is meant, metres. */
 const NEAR = 0.6;
@@ -433,7 +479,10 @@ export function windowsOf(
     const columns = Math.floor((w.to - w.from - 0.6) / kind.step);
     // over a lower roof the windows go by that roof, not by the storeys
     const up = w.foot > 1.5 ? w.foot + Math.min(0, w.top - w.foot - kind.height - AROUND.top - 0.1 - kind.sill) : 0;
+    // the columns are the year's, so a kind that is wider than they are apart leaves out every other one
+    const crowded = kind.width + 0.1 > (w.to - w.from) / columns;
     for (let row = 0; up + row * storey + kind.sill + kind.height < w.top; row++) {
+      let end = -Infinity;
       for (let col = 0; col < columns; col++) {
         const u = w.from + ((w.to - w.from) * (col + 0.5)) / columns;
         const low = up + row * storey + kind.sill;
@@ -446,6 +495,8 @@ export function windowsOf(
           return roofAt(at.x + at.nx * 0.7, at.z + at.nz * 0.7).some((y) => y > low - 0.1 && y < low + kind.height - 0.2);
         });
         if (behind) continue;
+        if (crowded && u - kind.width / 2 < end + 0.1) continue;
+        end = u + kind.width / 2;
         const place = spot(w, u, low + kind.height / 2);
         if (changes.gone.some((g) => same(g, place, 0.6, 0.6))) continue;
         spots.push({ ...place, lit, ground: row === 0 && up === 0 });
@@ -462,21 +513,22 @@ export function windowsOf(
   for (const w of left) rows(w, w, seeded(`${b.etak} open`));
   for (const t of changes.added) {
     const at = under(walls, t);
-    const low = t.y - kind.height / 2;
+    const y = t.y + lowered(kind);
+    const low = y - kind.height / 2;
     // a link may hold what no longer fits
     if (!at || !whole(at.wall, at.u, kind.width / 2 + 0.1, low, low + kind.height) || overDoor(doors, at.wall, at.u, low, kind)) continue;
-    const place = spot(at.wall, at.u, t.y);
+    const place = spot(at.wall, at.u, y);
     if (!spots.some((w) => same(w, place, kind.width, kind.height))) spots.push({ ...place, lit: true, ground: low < 1.6 });
   }
-  // one that has no room for its kind stays as it is
+  // all of them first, since one may have room only because of another's kind; a later one for the same window counts
+  const own = new Set<WindowSpot>();
   for (const p of changes.panes ?? []) {
-    const own = WINDOWS[p.kind];
+    const to = WINDOWS[p.kind];
     const w = spots.find((s) => same(s, p, NEAR, NEAR));
-    if (!w || !own || !fitsKind({ walls, windows: spots, doors, kind }, w, own)) continue;
-    // a later one for the same window counts
-    if (own === kind) delete w.own;
-    else w.own = own;
+    if (w && to) own.add(dress(w, kind, to));
   }
+  // one that has no room for its kind is like the rest
+  for (const w of own) if (w.own && !fitsKind({ walls, windows: spots, doors, kind }, w, w.own, true)) dress(w, kind, kind);
   return spots;
 }
 

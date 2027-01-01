@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { setWindow, toggleOpen, toggleWindow } from '../src/house/repair.ts';
+import { giveKind, MOST, setWindow, toggleOpen, toggleWindow } from '../src/house/repair.ts';
 import { lowParts } from '../src/house/canopy.ts';
 import { house, withLowRoof } from '../src/house/fixture.ts';
 import { doorAt, NO_CHANGES, touched, USUAL, WINDOWS, wallsOf, windowsOf, type Changes, type Fittings } from '../src/house/shape.ts';
@@ -150,5 +150,130 @@ describe('a window of its own kind', () => {
     if (!second) throw new Error('one window');
     expect(setWindow(stands(wide), wide, second, WIDE, 1)).toBeNull();
     expect(setWindow(stands(wide), wide, first, PLAIN, 1)).not.toBeNull();
+  });
+});
+
+describe('glass from the floor', () => {
+  const walls = wallsOf(house());
+  const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], USUAL, changes), storey: 2.9, kind: USUAL });
+  const GLASS = WINDOWS.findIndex((k) => k.floor);
+  const [glass] = WINDOWS.slice(GLASS);
+  // the wall with the most room
+  const wall = [...walls].sort((a, z) => z.to - z.from - (a.to - a.from))[0];
+  if (!glass || !wall) throw new Error('no wall');
+  const on = (u: number, y = 1.625) => ({ x: wall.off * wall.nx + u * wall.nz, y, z: wall.off * wall.nz - u * wall.nx, nx: wall.nx, nz: wall.nz });
+  const middle = (wall.from + wall.to) / 2;
+  const u = (w: { x: number; z: number }) => w.x * wall.nz - w.z * wall.nx;
+  const mine = (f: Fittings) => f.windows.filter((w) => w.own === glass).sort((a, z) => u(a) - u(z));
+  /** only these windows on that wall, each of glass */
+  const row = (...at: number[]) => {
+    const bare = stands(NO_CHANGES).windows.filter((w) => w.nx === wall.nx && w.nz === wall.nz);
+    return at.reduce<Changes>((now, x) => {
+      const more = { ...now, added: [...now.added, on(x)] };
+      const got = giveKind(stands(more), more, on(x), GLASS);
+      if (!got) throw new Error('no room');
+      return got.changes;
+    }, { ...NO_CHANGES, gone: bare });
+  };
+
+  it('stands on the floor, and another kind in its place is as high as before', () => {
+    const now = row(middle);
+    const [w] = mine(stands(now));
+    expect(w && w.y - glass.height / 2).toBeCloseTo(0.1, 1);
+    const back = w && setWindow(stands(now), now, w, WINDOWS.indexOf(USUAL));
+    expect(back?.panes).toEqual([]);
+    expect(back && stands(back).windows.find((o) => Math.abs(u(o) - middle) < 0.1)?.y).toBeCloseTo(1.625);
+    expect(w && toggleWindow(stands(now), now, w)?.added).toEqual([]);
+  });
+
+  it('comes frame to frame with its like, also as a link keeps it', () => {
+    const two = row(middle - 1.7, middle + 1.2);
+    const gap = (f: Fittings) => { const [a, z] = mine(f); return a && z ? u(z) - u(a) - glass.width : NaN; };
+    expect(gap(stands(two))).toBeGreaterThanOrEqual(0.15 - 1e-9);
+    expect(gap(stands(two))).toBeLessThan(0.3);
+    const dm = <T extends { x: number; y: number; z: number }>(w: T): T => ({ ...w, x: Math.round(w.x * 10) / 10, y: Math.round(w.y * 10) / 10, z: Math.round(w.z * 10) / 10 });
+    for (const by of [-0.05, 0.05]) {
+      const sent = { ...two, added: two.added.map(dm), panes: two.panes.map(dm) };
+      const nudged = { ...sent, added: sent.added.map((w, i) => ({ ...w, ...(i && { x: w.x + by * wall.nz, z: w.z - by * wall.nx }) })) };
+      expect(mine(stands(nudged))).toHaveLength(2);
+    }
+  });
+
+  it('is refused where the wall has no room within reach, and when too many are of their own kind', () => {
+    const short = { ...wall, to: wall.from + 3 };
+    const f = { ...stands(NO_CHANGES), walls: [{ ...short, tris: wall.tris.map(([a, c, d]) => [a, c, d].map(([x, y]) => [Math.min(x, short.to), y] as const) as unknown as typeof wall.tris[number]) }], windows: [{ ...on(wall.from + 1.5), lit: false, ground: true }] };
+    expect(giveKind(f, NO_CHANGES, on(wall.from + 1.5), GLASS)).toBeNull();
+    const one = { ...NO_CHANGES, gone: stands(NO_CHANGES).windows, added: [on(middle)] };
+    expect(giveKind(stands(one), one, on(middle), GLASS, { ...MOST, panes: 0 })).toBeNull();
+    expect(giveKind(stands(one), one, on(middle), GLASS)).not.toBeNull();
+  });
+
+  it('keeps both of two that a hand has put side by side, wherever a link rounds them', () => {
+    const dm = <T extends { x: number; y: number; z: number }>(w: T): T => ({ ...w, x: Math.round(w.x * 10) / 10, y: Math.round(w.y * 10) / 10, z: Math.round(w.z * 10) / 10 });
+    for (let i = 0; i < 40; i++) {
+      const two = row(middle - 1.7 + i * 0.013, middle + 1.2 + i * 0.027);
+      expect(mine(stands({ ...two, gone: two.gone.map(dm), added: two.added.map(dm), panes: two.panes.map(dm) }))).toHaveLength(2);
+    }
+  });
+
+  it('for the whole house stands on the floor too, and the windows taken away stay away', () => {
+    const all = (kind: number, changes: Changes) => windowsOf(house(), walls, 2.9, [], { ...(WINDOWS[kind] ?? USUAL), step: USUAL.step }, changes);
+    const rows = all(GLASS, NO_CHANGES);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const w of rows) for (const o of rows) if (w !== o && w.nx === o.nx && w.nz === o.nz) expect(Math.hypot(w.x - o.x, w.z - o.z)).toBeGreaterThan(glass.width);
+    const without = { ...NO_CHANGES, gone: stands(NO_CHANGES).windows };
+    expect(all(GLASS, without)).toEqual([]);
+    const [low] = all(GLASS, { ...without, added: [on(middle)] });
+    expect(low && low.y - glass.height / 2).toBeCloseTo(0.1, 1);
+    // one that was added while all were of glass
+    const put = toggleWindow({ ...stands(without), windows: [], kind: { ...glass, step: 2.5 } }, NO_CHANGES, on(middle));
+    expect(put?.added[0]?.y).toBeCloseTo(1.6);
+    const usual = put && all(WINDOWS.indexOf(USUAL), { ...without, added: put.added })[0];
+    expect(usual?.y).toBeCloseTo(1.6);
+  });
+});
+
+it('a window\'s kind changes no other window, whichever was changed first', () => {
+  const walls = wallsOf(house());
+  const [SIX, WIDE, SMALL, LARGE] = [0, 2, 4, 5];
+  const kind = { ...(WINDOWS[WIDE] ?? USUAL), step: 2.5 };
+  const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], kind, changes), storey: 2.9, kind });
+  const [a, z] = [-1.2, 1.15].map((x) => ({ x, y: 1.6, z: -4, nx: 0, nz: -1 }));
+  if (!a || !z) throw new Error('no spots');
+  let now: Changes = { ...NO_CHANGES, gone: stands(NO_CHANGES).windows, added: [a, z] };
+  for (const [w, k] of [[a, SMALL], [z, LARGE], [a, SIX]] as const) {
+    const next = setWindow(stands(now), now, w, k);
+    if (!next) throw new Error('no room');
+    now = next;
+  }
+  expect(stands(now).windows.map((w) => w.own)).toEqual([WINDOWS[SIX], WINDOWS[LARGE]]);
+  // the common kind needs no word of its own, also where the page has a step of its own
+  expect(setWindow(stands(now), now, a, SMALL)?.panes).toHaveLength(2);
+  const back = setWindow(stands({ ...now, panes: now.panes.filter((p) => p.kind === SIX) }), { ...now, panes: now.panes.filter((p) => p.kind === SIX) }, a, WIDE);
+  expect(back?.panes).toEqual([]);
+});
+
+describe('a window beside one of another kind', () => {
+  const walls = wallsOf(house());
+  const GLASS = WINDOWS.findIndex((k) => k.floor);
+  const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], USUAL, changes), storey: 2.9, kind: USUAL });
+  const back = (x: number) => ({ x, y: 1.6, z: -4, nx: 0, nz: -1 });
+  const bare = { ...NO_CHANGES, gone: stands(NO_CHANGES).windows };
+  const there = (changes: Changes) => stands(changes).windows.filter((w) => w.nz < 0).map((w) => [Math.round(w.x * 10) / 10, w.own ? WINDOWS.indexOf(w.own) : null]);
+
+  it('is never swallowed by it', () => {
+    for (let x = -4.4; x < 1; x += 0.1) {
+      const two = { ...bare, added: [back(x), back(x + 1.8)] };
+      const got = giveKind(stands(two), two, back(x), GLASS);
+      if (got) expect(there(got.changes)).toHaveLength(2);
+    }
+  });
+
+  it('does not come back into its place', () => {
+    const one = { ...bare, added: [back(0.1)] };
+    const got = giveKind(stands(one), one, back(0.1), GLASS);
+    if (!got) throw new Error('no room');
+    const more = toggleWindow(stands(got.changes), got.changes, back(-2));
+    if (more) expect(there(more)).toContainEqual([0.1, GLASS]);
   });
 });
