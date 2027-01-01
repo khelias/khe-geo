@@ -11,6 +11,7 @@ import {
   assertSameAsLive,
   buildR2EuEndpoint,
   checkS3,
+  collectFound,
   collectTiles,
   getObjectS3,
   objectUrl,
@@ -18,6 +19,7 @@ import {
   putObjectS3,
   resolveS3Config,
   signS3Request,
+  uploadSquares,
   uploadTilesS3,
 } from '../scripts/geo3d-upload.mjs';
 
@@ -58,6 +60,7 @@ describe('geo3d-upload CLI and config', () => {
       check: false,
       allowShrink: false,
       onlyV2: false,
+      found: false,
       concurrency: 32,
       help: false,
     });
@@ -67,6 +70,7 @@ describe('geo3d-upload CLI and config', () => {
       check: false,
       allowShrink: true,
       onlyV2: false,
+      found: false,
       concurrency: 16,
       help: false,
     });
@@ -470,6 +474,24 @@ describe('geo3d-upload S3 upload flow', () => {
       assert.deepEqual(urls, ['v2/2001_26001.json.gz', 'v2/manifest.json']);
       writeFileSync(packed.manifest, JSON.stringify({ tileCount: 1, buildingCount: 999 }));
       await assert.rejects(() => held(), /999 buildings, v1\/ 1000/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('uploads what was found on the homes, and touches nothing else', async () => {
+    const dir = makeTileDir(1000);
+    try {
+      assert.throws(() => collectFound(dir), /missing/);
+      mkdirSync(join(dir, 'found/v1'), { recursive: true });
+      assert.throws(() => collectFound(dir), /nothing in/);
+      for (const name of ['1000_13000.json.gz', '1001_13000.json.gz', 'else.txt']) writeFileSync(join(dir, 'found/v1', name), gzipSync('{"homes":{}}'));
+      const calls = [];
+      await uploadSquares({ tiles: collectFound(dir), config, concurrency: 1, fetchFn: async (href, init) => (calls.push([init.method, href.split('/taskukodu-geo3d/')[1], init.headers['content-encoding']]), ok()) });
+      assert.deepEqual(calls, [['PUT', 'found/v1/1000_13000.json.gz', 'gzip'], ['PUT', 'found/v1/1001_13000.json.gz', 'gzip']]);
+      await assert.rejects(() => uploadSquares({ tiles: collectFound(dir), config, fetchFn: async () => fail(403) }), /R2 key refused/);
+      assert.equal(parseArgs([dir, '--found']).found, true);
+      for (const more of ['--check', '--only-v2', '--allow-shrink']) assert.throws(() => parseArgs([...(more === '--check' ? [] : [dir]), '--found', more]), /--found takes only/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

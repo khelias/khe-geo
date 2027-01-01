@@ -1,0 +1,70 @@
+name: Found
+
+# Uploads what a run of heights.yml found on the homes to the R2 bucket taskukodu-geo3d, where the address preview reads it.
+# Manual only, from main only. The keys are in the environment `tiles`, which takes only main.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the run of heights.yml on main (the last part of its address)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  # to read the other run's artifacts
+  actions: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+# with tiles.yml, which writes to the same bucket
+concurrency:
+  group: geo3d-tiles
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    name: Upload
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: tiles
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+
+      # any run, one of a fork's pull request too, can leave artifacts of these names, and one that failed has only some of its parts
+      - name: See that the run is ours and whole
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "::error::not a number of a run"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$RUNNER_TEMP/run.json"
+          jq -r '"from " + .run_started_at + ", commit " + .head_sha' "$RUNNER_TEMP/run.json"
+          is=$(jq -r '[.path, .event, .head_branch, .head_repository.full_name, .conclusion // .status] | join(" ")' "$RUNNER_TEMP/run.json")
+          [ "$is" = ".github/workflows/heights.yml workflow_dispatch main $GITHUB_REPOSITORY success" ] || { echo "::error::not a finished run of heights.yml on main: $is"; exit 1; }
+
+      - name: Get what was found
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: found-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/out
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Upload to R2
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: node scripts/geo3d-upload.mjs "$RUNNER_TEMP/out" --found --concurrency 64

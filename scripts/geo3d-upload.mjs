@@ -10,10 +10,13 @@
 //
 //   --only-v2  Uploads v2/ alone, beside the live v1/, and only when it is made of the very buildings that v1/ has: links that
 //              people have sent open the same house from either.
+//   --found  Uploads OUT/found/v1/ alone, what scripts/found.py read on the homes. A square that is not in OUT stays as it is; a
+//            house that lies otherwise by now is told from its tile by the page, so nothing is held against the live tiles.
 //   --check  Reads the live v1/manifest.json and puts the same bytes back, so a key that cannot
 //            write fails before an hour of building rather than after it.
 //
 // Usage: node scripts/geo3d-upload.mjs OUT [--only-v2] [--dry-run] [--allow-shrink] [--concurrency N]
+//        node scripts/geo3d-upload.mjs OUT --found [--dry-run] [--concurrency N]
 //        node scripts/geo3d-upload.mjs --check
 import { createHash, createHmac } from 'node:crypto';
 import { existsSync, readdirSync } from 'node:fs';
@@ -36,15 +39,26 @@ const MIN_SHRINK_RATIO = 0.95;
 const SAMPLES = 200;
 const USAGE =
   'usage: node scripts/geo3d-upload.mjs OUT [--only-v2] [--dry-run] [--allow-shrink] [--concurrency N]\n' +
+  '       node scripts/geo3d-upload.mjs OUT --found [--dry-run] [--concurrency N]\n' +
   '       node scripts/geo3d-upload.mjs --check';
 
-export function collectTiles(outDir, form = 'v1') {
+function squaresIn(outDir, form) {
   const dir = join(outDir, form);
   if (!existsSync(dir)) throw new Error(`missing ${dir}`);
-  const tiles = readdirSync(dir)
+  return readdirSync(dir)
     .filter((name) => /^\d+_\d+\.json\.gz$/.test(name))
     .sort()
     .map((name) => ({ key: `${form}/${name}`, file: join(dir, name) }));
+}
+
+export function collectFound(outDir) {
+  const tiles = squaresIn(outDir, 'found/v1');
+  if (tiles.length === 0) throw new Error(`nothing in ${join(outDir, 'found/v1')}`);
+  return tiles;
+}
+
+export function collectTiles(outDir, form = 'v1') {
+  const tiles = squaresIn(outDir, form);
   const manifest = join(outDir, manifestKey(form));
   if (!existsSync(manifest)) throw new Error(`missing ${manifest}`);
   return { tiles, manifest };
@@ -56,6 +70,7 @@ export function parseArgs(argv) {
   let check = false;
   let allowShrink = false;
   let onlyV2 = false;
+  let found = false;
   let concurrency = DEFAULT_CONCURRENCY;
   let help = false;
 
@@ -71,6 +86,8 @@ export function parseArgs(argv) {
       allowShrink = true;
     } else if (arg === '--only-v2') {
       onlyV2 = true;
+    } else if (arg === '--found') {
+      found = true;
     } else if (arg === '--concurrency' || arg.startsWith('--concurrency=')) {
       const raw = arg === '--concurrency' ? argv[++i] : arg.slice('--concurrency='.length);
       if (raw === undefined || !/^\d+$/.test(raw)) {
@@ -91,7 +108,8 @@ export function parseArgs(argv) {
   }
   if (check && (out !== null || dryRun)) throw new Error('--check takes no OUT or --dry-run');
   if (onlyV2 && allowShrink) throw new Error('--only-v2 takes no --allow-shrink: it has the live buildings or it is refused');
-  return { out, dryRun, check, allowShrink, onlyV2, concurrency, help };
+  if (found && (check || onlyV2 || allowShrink)) throw new Error('--found takes only OUT, --dry-run and --concurrency');
+  return { out, dryRun, check, allowShrink, onlyV2, found, concurrency, help };
 }
 
 export function buildR2EuEndpoint(accountId) {
@@ -353,6 +371,31 @@ export async function assertSameAsLive({ tiles, manifest, packed, config, fetchF
   }
 }
 
+/** Puts the squares up, several at once, and stops at the first that fails. */
+export async function uploadSquares({ tiles, config, concurrency = DEFAULT_CONCURRENCY, fetchFn = fetch, onProgress, sleepFn = defaultSleep }) {
+  const total = tiles.length;
+  let nextIndex = 0;
+  let completed = 0;
+  let firstError = null;
+
+  const worker = async () => {
+    while (!firstError && nextIndex < total) {
+      const { key, file } = tiles[nextIndex];
+      nextIndex += 1;
+      try {
+        await putObjectS3({ ...config, key, body: await readFile(file), contentType: 'application/json', contentEncoding: 'gzip', fetchFn, sleepFn });
+        completed += 1;
+        onProgress?.({ completed, total });
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+  if (firstError) throw firstError;
+}
+
 export async function uploadTilesS3({
   tiles,
   manifest,
@@ -372,30 +415,8 @@ export async function uploadTilesS3({
     allowShrink,
   });
 
-  const put = (key, body, contentEncoding) =>
-    putObjectS3({ ...config, key, body, contentType: 'application/json', contentEncoding, fetchFn, sleepFn });
-  const total = tiles.length;
-  let nextIndex = 0;
-  let completed = 0;
-  let firstError = null;
-
-  const worker = async () => {
-    while (!firstError && nextIndex < total) {
-      const tile = tiles[nextIndex];
-      nextIndex += 1;
-      try {
-        await put(tile.key, await readFile(tile.file), 'gzip');
-        completed += 1;
-        onProgress?.({ completed, total });
-      } catch (err) {
-        firstError ??= err;
-      }
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
-  if (firstError) throw firstError;
-  await put(manifestKey(form), manifestBytes);
+  await uploadSquares({ tiles, config, concurrency, fetchFn, onProgress, sleepFn });
+  await putObjectS3({ ...config, key: manifestKey(form), body: manifestBytes, contentType: 'application/json', fetchFn, sleepFn });
 }
 
 function formatDuration(seconds) {
@@ -445,6 +466,7 @@ async function main() {
     console.log('  --check          Read the live manifest and write it back, to prove the S3 key before a build');
     console.log(`  --concurrency N  Parallel S3 PUTs (default ${String(DEFAULT_CONCURRENCY)}, max ${String(MAX_CONCURRENCY)})`);
     console.log('  --only-v2        Upload v2/ alone, refused unless it is made of the buildings that the live v1/ has');
+    console.log('  --found          Upload OUT/found/v1/ alone, what found.py read on the homes');
     console.log('  --dry-run        Validate tile directory and print upload plan without uploading');
     process.exit(0);
   }
@@ -455,6 +477,13 @@ async function main() {
   if (!opts.out) {
     console.error(USAGE);
     process.exit(2);
+  }
+
+  if (opts.found) {
+    const tiles = collectFound(opts.out);
+    if (!opts.dryRun) await uploadSquares({ tiles, config: resolveS3Config(process.env), concurrency: opts.concurrency, onProgress: createProgressReporter() });
+    console.log(`geo3d-upload: ${opts.dryRun ? 'would upload' : 'uploaded'} ${String(tiles.length)} squares of found/v1/`);
+    return;
   }
 
   const sets = (opts.onlyV2 ? ['v2'] : ['v2', 'v1']).map((form) => ({ form, ...collectTiles(opts.out, form) }));
