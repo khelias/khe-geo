@@ -112,6 +112,8 @@ export function toggleOpen({ low, doors: [now] }: Doors & { low: readonly LowPar
   return { ...changes, open: [...open, { x: part.x, z: part.z }], door: own ?? (moves ? under : null) ?? back };
 }
 
+/** Metres from one window's middle to the next, at least. */
+const NARROWEST = Math.min(...WINDOWS.map((w) => w.step)) - 0.1;
 /** Takes the touched window away, or puts one on the bare wall; null where none fits. */
 export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, most = MOST.windows): Changes | null {
   const { gone, added } = changes;
@@ -126,14 +128,18 @@ export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, mo
   const back = (was: OnWall): Changes => ({
     ...changes, gone: gone.filter((g) => g !== was), added: added.filter((a) => !same(a, was, house.kind.width, house.kind.height)),
   });
-  /** there is no window of another kind in its way */
-  const free = (g: OnWall) => !house.windows.some((w) => w.own && same(w, g, (house.kind.width + w.own.width) / 2 + 0.1, (house.kind.height + w.own.height) / 2 + 0.1));
-  const was = touched(gone, spot, house.kind);
-  if (was && free(was)) return back(was);
+  const { kind } = house;
+  /** It is drawn when it comes back: no window of another kind is in its way, nor, where the kind is wider than the columns are
+   * apart and only every other one is drawn, a neighbour or the empty place of one. */
+  const comes = (g: OnWall) =>
+    !house.windows.some((w) => w.own && same(w, g, (kind.width + w.own.width) / 2 + 0.1, (kind.height + w.own.height) / 2 + 0.1))
+    && (kind.width < NARROWEST || ![...house.windows, ...gone].some((w) => w !== g && same(w, g, kind.width + 0.1, kind.height)));
+  const was = touched(gone, spot, kind);
+  if (was && comes(was)) return back(was);
   const place = windowAt(house, spot);
   if (!place) return null;
   const by = gone.find((g) => near(g, place));
-  if (by && free(by)) return back(by);
+  if (by && comes(by)) return back(by);
   return added.length < most ? { ...changes, added: [...added, { ...place, y: place.y - lowered(house.kind) }] } : null;
 }
 
@@ -156,6 +162,7 @@ export function giveKind(house: Fittings, changes: Changes, touch: OnWall, kind:
   const window = touched(house.windows, touch, house.kind);
   const to = WINDOWS[kind];
   if (!window || !to) return null;
+  if (alike(window.own ?? house.kind, to)) return { changes, window: at(window) };
   const stays = setWindow(house, changes, touch, kind, most.panes);
   if (stays) return { changes: stays, window: at(seated(window, house.kind, to)) };
   // there is room, but too many are of their own kind

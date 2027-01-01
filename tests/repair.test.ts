@@ -277,3 +277,63 @@ describe('a window beside one of another kind', () => {
     if (more) expect(there(more)).toContainEqual([0.1, GLASS]);
   });
 });
+
+it('a touch or a kind never makes a window that is not drawn', () => {
+  const walls = wallsOf(house());
+  // the same numbers every time
+  let n = 7;
+  const random = () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
+  for (let i = 0; i < 400; i++) {
+    const kind = { ...(WINDOWS[i % WINDOWS.length] ?? USUAL), step: i % 2 ? 2.5 : 2.9 };
+    const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], kind, changes), storey: 2.9, kind });
+    let now: Changes = NO_CHANGES;
+    for (let j = 0; j < 8; j++) {
+      const f = stands(now);
+      const window = f.windows[Math.floor(random() * f.windows.length)];
+      if (window && random() < 0.5) {
+        const got = giveKind(f, now, window, Math.floor(random() * WINDOWS.length));
+        if (!got) continue;
+        now = got.changes;
+        expect(stands(now).windows).toHaveLength(f.windows.length);
+      } else {
+        const spot = { x: (random() - 0.5) * 12, y: 1 + random() * 1.5, z: -4, nx: 0, nz: -1 };
+        const [there, next] = [touched(f.windows, spot, kind), toggleWindow(f, now, spot)];
+        if (!next) continue;
+        now = next;
+        const { windows } = stands(now);
+        if (there) expect(windows).toHaveLength(f.windows.length - 1);
+        // one that comes back to its own place may take the place of one that was added beside it
+        else expect(windows.some((w) => !f.windows.some((o) => o.nx === w.nx && o.nz === w.nz && Math.hypot(o.x - w.x, o.z - w.z) < 0.3))).toBe(true);
+      }
+    }
+  }
+});
+
+it('a window goes back to the common kind in the house\'s own row, however near that stands', () => {
+  const walls = wallsOf(house());
+  for (const common of [5, 6]) {
+    const kind = { ...(WINDOWS[common] ?? USUAL), step: 2.9 };
+    const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], kind, changes), storey: 2.9, kind });
+    for (const w of stands(NO_CHANGES).windows) {
+      const small = setWindow(stands(NO_CHANGES), NO_CHANGES, w, 4);
+      expect(small && setWindow(stands(small), small, w, common)?.panes).toEqual([]);
+    }
+  }
+});
+
+it('a window that was taken away comes back to its own place, of every kind', () => {
+  const walls = wallsOf(house());
+  for (const [i, each] of WINDOWS.entries()) {
+    for (const step of [2.5, 2.9]) {
+      const stands = (changes: Changes): Fittings => ({ walls, doors: [], windows: windowsOf(house(), walls, 2.9, [], { ...each, step }, changes), storey: 2.9, kind: { ...each, step } });
+      const all = stands(NO_CHANGES);
+      for (const w of all.windows) {
+        const without = toggleWindow(all, NO_CHANGES, w);
+        const back = without && toggleWindow(stands(without), without, w);
+        expect(back && stands(back).windows.map((o) => [o.x, o.z]), `kind ${String(i)}`).toEqual(all.windows.map((o) => [o.x, o.z]));
+        // and the kind that it has already moves nothing
+        expect(giveKind(all, NO_CHANGES, w, i)?.changes).toBe(NO_CHANGES);
+      }
+    }
+  }
+});
