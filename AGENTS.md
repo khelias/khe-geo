@@ -23,6 +23,11 @@ khe-makett (the shop's address preview) and the snow globe.
   the surest source first and a rule that guesses last. A reader answers a list, an empty list for "has none", or null for
   "does not know"; what it finds is in the building's own metres. The page then only draws the field. What the buyer changes
   goes on top (`Changes`). The snow globe does not read `House`.
+- What is measured on houses ahead of time: `scripts/heights.py` keeps the state's laser points round homes, so that they are
+  fetched once, and `scripts/found.py` reads things out of them into `found/v1/`, a file beside each `v1` tile
+  (`src/state/found.ts` in the page). Another thing is another key in the same file. Its numbers were set on homes looked at
+  by eye and counted on others (the notes are private); a change is counted there again. They run with `uv run --script`,
+  which brings the packages that each names at its top.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
 - The form of a tile is versioned by its path: `v1/` is 500 m, `v2/` 250 m and packed (`pack` in the

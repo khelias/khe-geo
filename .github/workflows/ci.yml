@@ -34,5 +34,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
+      # runs the tests of the laser scripts with the packages that they pin
+      - name: Install uv
+        run: pipx install uv==0.13.8
+
       - name: Check
         run: npm ci && bash scripts/check.sh

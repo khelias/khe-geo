@@ -1,4 +1,5 @@
 // The state's building shapes as tiles from an R2 bucket, for any Worker that binds one: v1 of 500 m, v2 of 250 m and packed.
+// `found` is what scripts/found.py read on the houses of a v1 square.
 
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -13,7 +14,7 @@ export interface Geo3dBucket {
   get(key: string): Promise<Geo3dObject | null>;
 }
 
-const TILE_PATH = /^\/api\/eelvaade\/(v[12])\/(\d{3,4})_(\d{4,5})$/;
+const TILE_PATH = /^\/api\/eelvaade\/(v[12]|found)\/(\d{3,4})_(\d{4,5})$/;
 // Estonia EPSG:3301 extent in 500 m cells: Easting 300..800 km (600..1600), Northing 6300..6700 km (12600..13400); v2 has two on each side of one
 const TX_MIN = 600;
 const TX_MAX = 1600;
@@ -24,7 +25,7 @@ const BASE_HEADERS = {
   'X-Robots-Tag': 'noindex',
 };
 
-/** GET /api/eelvaade/<v1|v2>/<tx>_<ty>: streams one pre-built gzipped JSON tile of public LoD2 buildings. */
+/** GET /api/eelvaade/<v1|v2|found>/<tx>_<ty>: streams one pre-built gzipped JSON tile of public LoD2 buildings. */
 export async function tile(request: Request, url: URL, bucket: Geo3dBucket | undefined): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { ...BASE_HEADERS, Allow: 'GET, HEAD' } });
@@ -38,7 +39,7 @@ export async function tile(request: Request, url: URL, bucket: Geo3dBucket | und
     return json({ error: 'tile out of bounds' }, 400);
   }
   if (!bucket) return json({ error: 'preview is not configured' }, 503);
-  const obj = await bucket.get(`${form}/${String(tx)}_${String(ty)}.json.gz`);
+  const obj = await bucket.get(`${form === 'found' ? 'found/v1' : form}/${String(tx)}_${String(ty)}.json.gz`);
   if (!obj?.body) {
     return new Response(request.method === 'HEAD' ? null : JSON.stringify({ status: 'not_found' }), {
       status: 404,

@@ -10,6 +10,11 @@ bash -n scripts/check.sh || fail "bash -n scripts/check.sh"
 for f in scripts/*.mjs; do node --check "$f" || fail "js syntax: $f"; done
 # unittest reports on stderr: shown only when it fails
 out=$(python3 -I tests/geo3d_tiles_test.py 2>&1) || { echo "$out" >&2; fail "geo3d_tiles.py"; }
+if command -v uv >/dev/null; then
+  out=$(uv run -q --script tests/found_test.py 2>&1) || { echo "$out" >&2; fail "heights.py, found.py"; }
+else
+  fail "no uv: brew install uv, or pipx install uv"
+fi
 node --test tests/geo3d-upload.test.mjs tests/geo3d-compare.test.mjs >/dev/null || fail "geo3d-upload.mjs, geo3d-compare.mjs"
 if [ -d node_modules ]; then
   npm run -s typecheck || fail "typecheck"

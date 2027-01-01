@@ -3,7 +3,7 @@
 import { bearingOf, sideOfWall, WAY, type Side } from './front.ts';
 import type { Home } from './register.ts';
 import {
-  doorAt, doorOn, eavesOf, isSmall, MIDDLE, overDoor, roofOver, spot, USUAL, whole, wallsOf, WINDOWS,
+  doorAt, doorOn, eavesOf, isLevel, isSmall, MIDDLE, nines, overDoor, roofOver, spot, USUAL, whole, wallsOf, WINDOWS,
   type DoorSpot, type OnWall, type Planned, type Wall, type WindowKind, type WindowSpot,
 } from './shape.ts';
 import type { TileBuilding } from '../state/types.ts';
@@ -84,7 +84,8 @@ function eavesAt(walls: readonly Wall[]): number {
 
 /** What kind of house it is, by its year and by how much its roof rises over the eaves. */
 export function houseType(b: Pick<TileBuilding, 'walls' | 'roofs'>, year: number | null, walls = wallsOf(b)): HouseType {
-  const level = ridgeOf(b.roofs) - eavesAt(walls) < 1.3;
+  // one with level roofs at two heights is level too
+  const level = ridgeOf(b.roofs) - eavesAt(walls) < 1.3 || isLevel(b.roofs);
   const built = year ?? (level ? 1975 : 1955);
   if (built < 1942) return 'farm';
   if (built < 1993) return level && built > 1958 ? 'box' : built < 1963 ? 'villa' : 'late';
@@ -105,10 +106,14 @@ interface Wish { wall: Wall; u: number; low: number; plan: Planned; row: number;
 interface Along { from: number; to: number }
 const EXTRA = 0.7;
 
+/** How much ground the roofs cover, square metres: a house round a yard covers much less than the box round it. */
+const coveredOf = (roofs: readonly number[]) => nines(roofs).reduce((sum, [ax, , az, bx, , bz, cx, , cz]) => sum + Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / 2, 0);
+
 /** The facade of a small house, its front on `side` with the door at `door`, null where nobody has a guess; null for a
  * building that the rule was not made for. */
 export function facadeOf(b: Pick<TileBuilding, 'walls' | 'roofs' | 'northDeg' | 'size' | 'h' | 'tyyp'>, side: Side, door: OnWall | null, home: Home): Facade | null {
-  const base = b.size[0] * b.size[2];
+  // the roofs stand out over the walls
+  const base = Math.min(b.size[0] * b.size[2], coveredOf(b.roofs));
   if (b.tyyp !== 10 || !isSmall(b) || base > MOST_M2 || home.attached || (home.floors ?? 1) > 3) return null;
   const walls = wallsOf(b);
   const grounded = walls.filter(isGrounded);

@@ -20,7 +20,7 @@ function fakeBucket(files: Record<string, Uint8Array>): Geo3dBucket {
 
 describe('GET /api/eelvaade/<form>/<tx>_<ty>', () => {
   const sample = gzipSync(Buffer.from(JSON.stringify({ v: 1, tx: 1000, ty: 13000, buildings: [] })));
-  const bucket = fakeBucket({ 'v1/1000_13000.json.gz': sample, 'v2/2001_26001.json.gz': sample });
+  const bucket = fakeBucket({ 'v1/1000_13000.json.gz': sample, 'v2/2001_26001.json.gz': sample, 'found/v1/1000_13000.json.gz': sample });
   const ask = (path: string, from: Geo3dBucket | undefined = bucket, init?: RequestInit) => {
     const request = new Request(`https://example.org${path}`, init);
     return tile(request, new URL(request.url), from);
@@ -40,6 +40,12 @@ describe('GET /api/eelvaade/<form>/<tx>_<ty>', () => {
   it('answers a small square from its own set', async () => {
     expect((await ask('/api/eelvaade/v2/2001_26001')).status).toBe(200);
     expect((await ask('/api/eelvaade/v2/2000_26001')).status).toBe(404);
+  });
+
+  it('answers what was measured on the houses of a large square', async () => {
+    expect((await ask('/api/eelvaade/found/1000_13000')).status).toBe(200);
+    expect((await ask('/api/eelvaade/found/1001_13000')).status).toBe(404);
+    expect((await ask('/api/eelvaade/found/2001_26001')).status).toBe(400);
   });
 
   it('supports HEAD without body and cancels the R2 stream', async () => {

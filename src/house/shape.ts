@@ -158,6 +158,18 @@ export function nines(a: readonly number[]): Nine[] {
   return out;
 }
 
+/** Whether nearly all of the roof rises no more than one in seven. Measured roofs have steep slivers at their edges. */
+export function isLevel(roofs: readonly number[]): boolean {
+  let [whole, level] = [0, 0];
+  for (const [ax, ay, az, bx, by, bz, cx, cy, cz] of nines(roofs)) {
+    const [ux, uy, uz, vx, vy, vz] = [bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az];
+    const plan = Math.abs(uz * vx - ux * vz);
+    whole += plan;
+    if (Math.hypot(uy * vz - uz * vy, ux * vy - uy * vx) <= plan / 7) level += plan;
+  }
+  return level > 0.8 * whole;
+}
+
 /** The way out of a wall triangle, level; null for one that has no size. */
 export function outOf(v: Nine): [number, number] | null {
   const [ux, uy, uz, wx, wy, wz] = [v[3] - v[0], v[4] - v[1], v[5] - v[2], v[6] - v[0], v[7] - v[1], v[8] - v[2]];

@@ -9,7 +9,7 @@ import {
 import type { TileBuilding } from '../state/types.ts';
 
 /** Where a thing is known from, the surest first. */
-export type From = 'laser' | 'photo' | 'register' | 'guess';
+export type From = 'buyer' | 'laser' | 'photo' | 'register' | 'guess';
 /** What a source says of a thing. That there is none is said too, by an empty list: a source that does not know gives null instead. */
 export interface Known<T> {
   from: From;
@@ -31,7 +31,7 @@ export interface House extends Fittings {
 }
 
 /** How high one stands that nobody has measured. */
-const CHIMNEY_M = 0.95;
+export const CHIMNEY_M = 0.95;
 
 type Shape = Pick<TileBuilding, 'walls' | 'roofs' | 'size' | 'h' | 'tyyp'>;
 

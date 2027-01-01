@@ -75,13 +75,25 @@ describe.each(HOMES)('the facade of a house of the kind %s', (type, b, over) => 
   });
 });
 
+describe('the kind of house', () => {
+  it('is that of a level roof where there are two of them, one higher', () => {
+    const level = (x0: number, x1: number, y: number) => quad([x0, y, 4.5], [x1, y, 4.5], [x1, y, -4.5], [x0, y, -4.5]);
+    const two = { ...box(3), roofs: [...level(-5, 0, 3.2), ...level(0, 5, 4.9)] };
+    expect(houseType(two, 2020)).toBe('cube');
+    expect(houseType(house(), 2020)).toBe('nordic');
+  });
+});
+
 describe('what has no facade', () => {
   it('is a row house, a block of flats, an outbuilding and a large one', () => {
     const none = (b: TileBuilding, over: Partial<Home> = {}) => facadeOf(b, FRONT, null, home(over));
     expect(none(house(), { attached: true })).toBeNull();
     expect(none(house({ tyyp: 20 }))).toBeNull();
     expect(none(house({ h: 15 }))).toBeNull();
-    expect(none(house({ size: [30, 6.2, 20] }))).toBeNull();
+    const wide = house().roofs.map((v, i) => (i % 3 === 1 ? v : v * 2.5));
+    expect(none(house({ roofs: wide, size: [30, 6.2, 20] }))).toBeNull();
+    // one round a yard is as large as its roofs, not as the box round it
+    expect(none(house({ size: [30, 6.2, 20] }))).not.toBeNull();
     expect(none(house(), { floors: 5 })).toBeNull();
   });
 });

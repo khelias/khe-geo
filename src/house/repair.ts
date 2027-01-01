@@ -1,10 +1,11 @@
 // What a touch on the house does while its door or its windows are being put right.
 import { doorUnder, hasDoor, partAt, type LowPart } from './canopy.ts';
+import { CHIMNEY_M, type Chimney } from './house.ts';
 import { before, doorAt, DOOR_STEP, same, standing, touched, windowAt, WINDOWS, alike, fitsKind, keptAs, lowered, ordinary, roomFor, seated, type Changes, type Fittings, type MoreDoor, type OnWall } from './shape.ts';
 
 /** How much can be put right on one house where the page says nothing else: windows taken away and as many added, doors
  * beside the front door, and roofs open. A page that keeps less passes its own. */
-export const MOST = { windows: 40, panes: 20, doors: 3, open: 3 };
+export const MOST = { windows: 40, panes: 20, doors: 3, open: 3, chimneys: 4 };
 
 const at = ({ x, y, z, nx, nz }: OnWall): OnWall => ({ x, y, z, nx, nz });
 /** The door at a decimetre, as it is kept: it stands in one place for who puts it there and who sees it later. */
@@ -181,4 +182,14 @@ export function giveKind(house: Fittings, changes: Changes, touch: OnWall, kind:
   if (!without || without.added.length >= most.windows || (!alike(to, house.kind) && without.panes.length >= most.panes)) return null;
   const panes = alike(to, house.kind) ? without.panes : [...without.panes, { ...place, kind }];
   return { changes: { ...without, added: [...without.added, place], panes }, window: { ...place, y: place.y + lowered(to) } };
+}
+
+/** How near a chimney's middle a touch is on it, on the ground plan. */
+const ON_CHIMNEY_M = 0.9;
+/** The chimneys once the roof, or one of them, was touched there: that one is gone, or one more stands there. Null for one too many. */
+export function toggleChimney(chimneys: readonly Chimney[], { x, y, z }: Pick<OnWall, 'x' | 'y' | 'z'>): readonly Chimney[] | null {
+  const far = (c: Chimney) => Math.hypot(c.x - x, c.z - z);
+  const [near] = [...chimneys].sort((a, b) => far(a) - far(b));
+  if (near && far(near) < ON_CHIMNEY_M) return chimneys.filter((c) => c !== near);
+  return chimneys.length < MOST.chimneys ? [...chimneys, { x, y, z, up: CHIMNEY_M }] : null;
 }
