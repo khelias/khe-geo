@@ -19,6 +19,10 @@ khe-makett (the shop's address preview) and the snow globe.
   sent link knows its windows by their places. `facadeOf` (`facade.ts`) has them as houses of that kind and time do, with a
   garage and the floor's height, and `arranged` puts the buyer's changes on it; khe-makett draws it. A change of its numbers
   is measured against photographs again (the notes are private), and no link depends on it.
+- **How a thing is added to a house** (`src/house/house.ts`, khe-makett draws it): a field of `House` with its readers in `first`,
+  the surest source first and a rule that guesses last. A reader answers a list, an empty list for "has none", or null for
+  "does not know"; what it finds is in the building's own metres. The page then only draws the field. What the buyer changes
+  goes on top (`Changes`). The snow globe does not read `House`.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
 - The form of a tile is versioned by its path: `v1/` is 500 m, `v2/` 250 m and packed (`pack` in the
