@@ -334,8 +334,10 @@ def main() -> int:
     squares: dict[str, dict[str, dict]] = defaultdict(dict)
     # those of one square after another, so that its file is opened once
     for home in sorted(json.loads(args.homes.read_text()), key=lambda h: (h["x"] // 1000, h["y"] // 1000)):
+        # a square that nothing was told of has a file too, which takes the place of what an earlier run said there
+        square = squares[f"{int(home['x'] // SQUARE_M)}_{int(home['y'] // SQUARE_M)}"]
         if said := read(home, points.get(home["etak"], {})):
-            squares[f"{int(home['x'] // SQUARE_M)}_{int(home['y'] // SQUARE_M)}"][home["etak"]] = said
+            square[home["etak"]] = said
     to = args.out / "found" / "v1"
     to.mkdir(parents=True, exist_ok=True)
     for name, homes in squares.items():

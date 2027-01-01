@@ -200,7 +200,7 @@ class HeightsTest(unittest.TestCase):
             las.classification = points[:, 3].astype(np.uint8)
             las.write(at / "one.laz")
             (at / "500500_2023_madal.npz.xz").write_bytes(h.keep(str(at / "one.laz"), [GABLE]))
-            (at / "homes.json").write_text(json.dumps([GABLE]))
+            (at / "homes.json").write_text(json.dumps([GABLE, {**GABLE, "etak": "3", "x": 503250.0}]))
             # a square that is there is read again only for a home that it lacks
             asked = []
             with mock.patch.object(h, "flights_of", return_value=[(2023, "madal")]), mock.patch.object(h, "ask", side_effect=lambda url: asked.append(url) or open(at / "one.laz", "rb")):
@@ -211,6 +211,7 @@ class HeightsTest(unittest.TestCase):
             self.assertEqual(sorted(f.Points(at)), ["1", "2"])
             subprocess.run([sys.executable, SCRIPTS / "found.py", at / "homes.json", at, at], check=True, capture_output=True)
             told = json.loads(gzip.decompress((at / "found/v1/1000_13000.json.gz").read_bytes()))["homes"]["1"]
+            self.assertEqual(json.loads(gzip.decompress((at / "found/v1/1006_13000.json.gz").read_bytes())), {"homes": {}})
         self.assertEqual((told["year"], told["at"]), (2023, [500250.0, 6500250.0, 0]))
         self.assertEqual(len(told["chimneys"]), 1)
 
