@@ -18,7 +18,7 @@ export interface EhrFeature {
   klNimetus?: string;
 }
 
-interface EhrPart { liik?: string }
+interface EhrPart { liik?: string; ehitiseOsaPohiandmed?: { tubadeArv?: string | number | null } | null }
 interface EhrBody { ehitiseOsad?: { ehitiseOsa?: EhrPart | EhrPart[] } | null }
 
 export interface EhrBuildingPayload {
@@ -32,6 +32,7 @@ export interface EhrBuildingPayload {
     ehitisePohiandmed?: {
       korgus?: string | number | null;
       maxKorrusteArv?: string | number | null;
+      tubadeArv?: string | number | null;
       suletud_netopind?: string | number | null;
       ehitisalunePind?: string | number | null;
       maaalusteKorrusteArv?: string | number | null;

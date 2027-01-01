@@ -44,6 +44,30 @@ export function readFacts(payload: EhrBuildingPayload | null): HouseFacts {
   };
 }
 
+/** What the register knows of how a home is laid out; null where it says nothing. */
+export interface Home {
+  year: number | null;
+  floors: number | null;
+  rooms: number | null;
+  /** square metres inside its walls */
+  net: number | null;
+  /** a row house or one of two homes */
+  attached: boolean;
+}
+
+/** What the register gives as a list, as one thing or not at all; its lists may have empty places. */
+export const list = <T>(v: T | readonly T[] | null | undefined): readonly T[] => (Array.isArray(v) ? v as readonly T[] : [v as T]).filter((o) => o !== null && o !== undefined);
+
+export function readHome(payload: EhrBuildingPayload | null): Home {
+  if (!payload?.ehitis) return { year: null, floors: null, rooms: null, net: null, attached: false };
+  const { firstUseYear: year, floors, areaM2: net, attached } = extractFacts(payload);
+  // told for the house, for each home in it, or for both
+  const inHomes = list(payload.ehitis.ehitiseKehand?.kehand).flatMap((k) => list(k.ehitiseOsad?.ehitiseOsa))
+    .reduce((sum, part) => sum + (toPosNum(part.ehitiseOsaPohiandmed?.tubadeArv) ?? 0), 0);
+  const rooms = Math.max(inHomes, toPosNum(payload.ehitis.ehitisePohiandmed?.tubadeArv) ?? 0);
+  return { year, floors, rooms: rooms || null, net, attached };
+}
+
 export function readAreas(payload: EhrBuildingPayload | null): Areas {
   if (!payload?.ehitis) return { base: null, net: null, floors: null, cellars: null, year: null };
   const said = payload.ehitis.ehitisePohiandmed;

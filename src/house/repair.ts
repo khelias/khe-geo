@@ -1,6 +1,6 @@
 // What a touch on the house does while its door or its windows are being put right.
 import { doorUnder, hasDoor, partAt, type LowPart } from './canopy.ts';
-import { before, doorAt, DOOR_STEP, same, standing, touched, windowAt, WINDOWS, alike, fitsKind, lowered, roomFor, seated, type Changes, type Fittings, type MoreDoor, type OnWall, type WindowKind, type WindowSpot } from './shape.ts';
+import { before, doorAt, DOOR_STEP, same, standing, touched, windowAt, WINDOWS, alike, fitsKind, keptAs, lowered, ordinary, roomFor, seated, type Changes, type Fittings, type MoreDoor, type OnWall } from './shape.ts';
 
 /** How much can be put right on one house where the page says nothing else: windows taken away and as many added, doors
  * beside the front door, and roofs open. A page that keeps less passes its own. */
@@ -12,8 +12,6 @@ export const kept = (door: OnWall): OnWall => {
   const dm = (v: number) => Math.round(v * 10) / 10;
   return { ...at(door), x: dm(door.x), z: dm(door.z) };
 };
-/** As it is kept: as high as an ordinary one. */
-const plain = (w: WindowSpot, common: WindowKind): OnWall => ({ ...at(w), y: w.y - lowered(w.own ?? common) });
 const near = (a: OnWall, b: OnWall) => same(a, b, 0.6, 0.6);
 
 type Doors = Pick<Fittings, 'doors'>;
@@ -120,21 +118,29 @@ export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, mo
   const window = touched(house.windows, spot, house.kind);
   if (window) {
     const own = added.filter((a) => !near(a, window));
-    const panes = changes.panes.filter((p) => !near(p, window));
+    const panes = changes.panes.filter((p) => !near(p, keptAs(window, house.kind)));
     if (own.length < added.length) return { ...changes, added: own, panes };
-    return gone.length < most ? { ...changes, gone: [...gone, plain(window, house.kind)], panes } : null;
+    return gone.length < most ? { ...changes, gone: [...gone, ordinary(window, house.kind)], panes } : null;
   }
   // one that was taken away comes back to its very place, instead of any put in its way meanwhile
   const back = (was: OnWall): Changes => ({
     ...changes, gone: gone.filter((g) => g !== was), added: added.filter((a) => !same(a, was, house.kind.width, house.kind.height)),
   });
   const { kind } = house;
+  const plannedAt = (g: OnWall) => house.planned?.find((w) => near(ordinary(w, kind), g));
   /** It is drawn when it comes back: no window of another kind is in its way, nor, where the kind is wider than the columns are
    * apart and only every other one is drawn, a neighbour or the empty place of one. */
-  const comes = (g: OnWall) =>
-    !house.windows.some((w) => w.own && same(w, g, (kind.width + w.own.width) / 2 + 0.1, (kind.height + w.own.height) / 2 + 0.1))
+  const comes = (g: OnWall) => {
+    const planned = plannedAt(g);
+    // where there was no garage door after all there may be a window, so that one does not come back
+    if (planned?.plan?.garage) return false;
+    // in a facade each has the size that was planned for it
+    if (planned) return fitsKind(house, planned, planned.own ?? kind, true);
+    return !house.windows.some((w) => w.own && same(w, g, (kind.width + w.own.width) / 2 + 0.1, (kind.height + w.own.height) / 2 + 0.1))
     && (kind.width < NARROWEST || ![...house.windows, ...gone].some((w) => w !== g && same(w, g, kind.width + 0.1, kind.height)));
-  const was = touched(gone, spot, kind);
+  };
+  // a planned one is found on all of where it was, a wide garage door too
+  const was = gone.find((g) => touched([plannedAt(g) ?? g], spot, kind));
   if (was && comes(was)) return back(was);
   const place = windowAt(house, spot);
   if (!place) return null;
@@ -148,10 +154,13 @@ export function toggleWindow(house: Fittings, changes: Changes, spot: OnWall, mo
 export function setWindow(house: Fittings, changes: Changes, spot: OnWall, kind: number, most = MOST.panes): Changes | null {
   const window = touched(house.windows, spot, house.kind);
   const to = WINDOWS[kind];
-  if (!window || !to || !fitsKind(house, window, to)) return null;
-  const others = changes.panes.filter((p) => !near(p, window));
-  if (alike(to, house.kind)) return { ...changes, panes: others };
-  return others.length < most ? { ...changes, panes: [...others, { ...plain(window, house.kind), kind }] } : null;
+  if (!window || !to) return null;
+  const others = changes.panes.filter((p) => !near(p, keptAs(window, house.kind)));
+  // a planned one goes back to what it was
+  if (window.plan?.like === kind) return fitsKind(house, window, window.plan.kind, true) ? { ...changes, panes: others } : null;
+  if (!fitsKind(house, window, to)) return null;
+  if (!window.plan && alike(to, house.kind)) return { ...changes, panes: others };
+  return others.length < most ? { ...changes, panes: [...others, { ...ordinary(window, house.kind), kind }] } : null;
 }
 
 /** Metres that a window may move along its wall to have room for its kind. */

@@ -15,6 +15,10 @@ khe-makett (the shop's address preview) and the snow globe.
 - `src/house/front.ts` guesses which side has the front door, by weights measured on homes whose
   door is known (the notes are private). A change of a weight is measured there again. An app keeps
   what was guessed with what it sends, so a new weight never turns a sent house.
+- Two rules put windows on a house. `windowsOf` (`shape.ts`) has them at equal steps; the snow globe stays on it, since a
+  sent link knows its windows by their places. `facadeOf` (`facade.ts`) has them as houses of that kind and time do, with a
+  garage and the floor's height, and `arranged` puts the buyer's changes on it; khe-makett draws it. A change of its numbers
+  is measured against photographs again (the notes are private), and no link depends on it.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
 - The form of a tile is versioned by its path: `v1/` is 500 m, `v2/` 250 m and packed (`pack` in the

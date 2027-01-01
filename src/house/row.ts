@@ -1,5 +1,6 @@
 // Homes side by side under one roof. The register says how many there are, not which stands where, so they are as wide as
 // each other. One's own is the one with the front door; each of the others gets a door like it.
+import { list } from './register.ts';
 import { toPosNum, type EhrBuildingPayload } from '../state/ehr.ts';
 import type { Around } from '../state/around.ts';
 import type { TileBuilding } from '../state/types.ts';
@@ -13,8 +14,6 @@ export const HOMES = { least: 2, most: 20 };
 const NARROW = { usual: 4, said: 3 };
 /** A section of a row or of a semi-detached house, a house of two dwellings, a row house: the register's codes of use. */
 const ROWS = new Set(['11102', '11212', '11221']);
-
-const list = <T>(v: T | readonly T[] | null | undefined): readonly T[] => (Array.isArray(v) ? v as readonly T[] : [v as T]).filter((o) => o !== null && o !== undefined);
 
 /** Whether the register has it as a row house, or as one of two homes. */
 export const isRow = (payload: EhrBuildingPayload | null): boolean => ROWS.has(payload?.ehitis?.ehitiseAndmed?.kaosKood ?? '');
