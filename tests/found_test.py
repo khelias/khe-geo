@@ -113,6 +113,14 @@ class ChimneysTest(unittest.TestCase):
         self.assertIsNone(f.chimneys(GABLE, [one]))
         self.assertIsNone(f.chimneys(GABLE, [flight(GABLE, gable, per_m2=3, seed=s) for s in (3, 4)]))
 
+    def test_few_points_do_not_tell_of_more_than_two(self) -> None:
+        long = home(quad(-15, 15, -4, 0, 4, 7) + quad(-15, 15, 0, 4, 7, 4), width=30)
+        stacks = [box(x, 1, 1, 7.8) for x in (-10, 0, 10)]
+        told = lambda *things, per_m2: f.chimneys(long, [flight(long, gable, *things, per_m2=per_m2, seed=s) for s in (3, 4)])  # noqa: E731
+        self.assertEqual(len(told(*stacks[:2], per_m2=4)), 2)
+        self.assertIsNone(told(*stacks, per_m2=4))
+        self.assertEqual(len(told(*stacks, per_m2=18)), 3)
+
     def test_a_house_without_points_is_untold(self) -> None:
         self.assertIsNone(f.read(GABLE, {}))
         self.assertIsNone(f.read(GABLE, {"2023_madal": np.zeros((0, 4))}))

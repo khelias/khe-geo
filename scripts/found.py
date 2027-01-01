@@ -69,6 +69,8 @@ HIDDEN_SHARE = 0.15
 # the same chimney in two flights
 SAME_M = 0.9
 MOST = 4
+# with few points, more than this are most often dormers or the corners of a roof that the state has too simple
+SPARSE_MOST = 2
 # a v1 tile
 SQUARE_M = 500
 
@@ -219,6 +221,8 @@ def chimneys(home: dict, flights: list[np.ndarray]) -> list[list[float]] | None:
         if max(np.ptp(at[k], axis=0)) <= WIDEST_M and (len(k) >= 3 and solid(at[k], on_roof, high) if dense else len(set(by[k])) == 2):
             x, z = at[k].mean(0)
             found.append((len(k), [round(float(v), 2) for v in (x, np.median(roof[k]), z, np.quantile(up[k], 0.8))]))
+    if not dense and len(found) > SPARSE_MOST:
+        return None
     # what stood there and was not taken for one may still be one
     if not found and not (sure and not any(len(k) >= 3 for k in clumps(on_roof[high & inside], TOGETHER_M))):
         return None
