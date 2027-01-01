@@ -1,0 +1,133 @@
+name: Heights
+
+# Reads what stands on the country's homes from the state's laser points: a day's work, some 3 TB past the runner, in parts
+# that are each run again alone ("Re-run failed jobs"). It has no key and uploads nothing: what it found and the points round
+# the homes are kept as the run's artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only these parts, 0 to 79, with commas; all of them when empty
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  ARCHIVE_URL: https://geoportaal.maaruum.ee/index.php?lang_id=2&plugin_act=otsing&andmetyyp=hooned_lod2&dl=1&f=hooned_lod2-eesti-citygml.zip&page_id=837
+
+concurrency:
+  group: heights
+  cancel-in-progress: false
+
+jobs:
+  homes:
+    name: List the homes
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      parts: ${{ steps.list.outputs.parts }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.14'
+
+      - name: Download the national archive
+        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/eesti.zip" "$ARCHIVE_URL"
+
+      - name: Build the tiles
+        run: python3 -I scripts/geo3d_tiles.py --workers 2 "$RUNNER_TEMP/eesti.zip" "$RUNNER_TEMP/tiles"
+
+      - name: List the homes
+        id: list
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          parts=$(python3 -I scripts/homes.py "$RUNNER_TEMP/tiles/v1" "$RUNNER_TEMP/homes" --only "$ONLY")
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+          du -sh "$RUNNER_TEMP/homes"
+
+      - name: Keep the lists
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homes
+          path: ${{ runner.temp }}/homes
+          overwrite: true
+          if-no-files-found: error
+
+  read:
+    name: Part ${{ matrix.part }}
+    needs: homes
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # the state's server is everybody's
+      max-parallel: 4
+      matrix:
+        part: ${{ fromJson(needs.homes.outputs.parts) }}
+    env:
+      PART: ${{ matrix.part }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        run: pipx install uv==0.13.8
+
+      - name: Get the lists
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: homes
+          path: ${{ runner.temp }}/homes
+
+      # what an earlier try of this part had read before it failed
+      - name: Get the points that are there
+        id: before
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: points-${{ matrix.part }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/points
+
+      # the second time reads only what the first one could not
+      - name: Keep the points round the homes
+        timeout-minutes: 300
+        run: |
+          read_all() { uv run -q --script scripts/heights.py "$RUNNER_TEMP/homes/$PART.json" "$RUNNER_TEMP/points" "$@"; }
+          read_all || { sleep 300; read_all --may-fail 3; }
+
+      # a part that failed too, so that the next try goes on from there
+      - name: Keep the points
+        if: always() && steps.before.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: points-${{ matrix.part }}
+          # the finished ones: reading may still go on when its time is up
+          path: ${{ runner.temp }}/points/*.npz.xz
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: warn
+          retention-days: 90
+
+      - name: Find what stands on them
+        run: uv run -q --script scripts/found.py "$RUNNER_TEMP/homes/$PART.json" "$RUNNER_TEMP/points" "$RUNNER_TEMP/out"
+
+      - name: Keep what was found
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: found-${{ matrix.part }}
+          path: ${{ runner.temp }}/out
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 90

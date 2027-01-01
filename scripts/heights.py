@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Keep the state's laser points round homes, so that what stands on a house is read from them without the laser again.
 
-  uv run --script scripts/heights.py <homes.json> <out_dir> [--square NNNEEE]...
+  uv run --script scripts/heights.py <homes.json> <out_dir> [--square NNNEEE]... [--may-fail N]
 
-`homes.json` is a list of buildings as a tile has them (`etak`, `x`, `y`, `size`). Maa- ja Ruumiamet publishes the points
-by the square kilometre as LAZ, 30 to 450 MB each: one is fetched, the points within AROUND_M of each home are kept, and the
-file is deleted. Writes <out_dir>/<square>_<flight>.npz: `etak`, `start` (where each home's points begin, with the end as
-the last), `xyz` (centimetres from the home's middle; the height from sea level less `base`) and `kind` (the state's class of
-a point). A square that is there already with all of these
+`homes.json` is a list of buildings as a tile has them (`etak`, `x`, `y`, `size`, `northDeg`). Maa- ja Ruumiamet publishes the points
+by the square kilometre as LAZ, 30 to 450 MB each: one is fetched, the points on each home and AROUND_M round it are kept, and
+the file is deleted. Writes <out_dir>/<square>_<flight>.npz.xz (`pack`, read by `unpack`): each home's points in metres from its
+middle, the height from sea level, and the state's class of a point. They are small enough for those of the whole country to
+be kept: 25 kB a home in a town. A square that is there already with all of these
 homes is left, so a run can be taken up again.
 
 Over towns the newest low flight is used, 18 points a square metre. Elsewhere there are two or three, so the last two
@@ -20,7 +20,9 @@ flights are kept, to be held against each other.
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import lzma
 import re
 import sys
 import tempfile
@@ -33,10 +35,15 @@ from pathlib import Path
 import laspy
 import numpy as np
 
-AROUND_M = 12
+# the yard by the house, where a terrace is
+AROUND_M = 6
+# finer than the laser measures
+GRAIN_M = 0.03
 # a low flight older than this is not worth more than a new high one
 TOWN_FROM = 2017
 PAGE = "https://geoportaal.maaruum.ee/index.php?lang_id=1&plugin_act=otsing&kaardiruut={square}&andmetyyp=lidar_laz_{kind}&page_id=614"
+# what the page says over its list, an empty one too, and not when it is down
+LIST = "LAZ formaadis"
 NAME = re.compile(r"f=\d{6}_(\d{4})_(madal|tava)\.laz")
 
 
@@ -79,10 +86,53 @@ def ask(url: str, tries: int = 4) -> urllib.request.addinfourl:
 
 def flights_of(square: str) -> list[tuple[int, str]]:
     with ask(PAGE.format(square=square, kind="madal")) as page:
-        return choose({(int(year), kind) for year, kind in NAME.findall(page.read().decode("utf-8", "replace"))})
+        text = page.read().decode("utf-8", "replace")
+    if LIST not in text:
+        raise OSError(f"no list of files: {text[:80]!r}")
+    return choose({(int(year), kind) for year, kind in NAME.findall(text)})
 
 
-def keep(laz: str, homes: list[dict]) -> dict[str, np.ndarray]:
+def round_home(home: dict, points: np.ndarray) -> np.ndarray:
+    """Those of the points, metres from the home's middle, that are on it or near it."""
+    a = np.radians(home["northDeg"])
+    east, north = points[:, 0], points[:, 1]
+    beside = np.maximum(np.abs(east * np.cos(a) + north * np.sin(a)) - home["size"][0] / 2, np.abs(east * np.sin(a) - north * np.cos(a)) - home["size"][2] / 2)
+    return points[beside < AROUND_M]
+
+
+def pack(homes: list[dict], whole: list[np.ndarray]) -> bytes:
+    """Each home's points, metres east and north of its middle, the height from sea level and the class, in as little as they go:
+    grains of GRAIN_M as steps from one point to the next, those near each other one after another."""
+    steps, kinds, base = [], [], []
+    for points in whole:
+        base.append(float(np.floor(points[:, 2].min())) if len(points) else 0.0)
+        points = points[np.lexsort((points[:, 0] // 0.5, points[:, 1] // 0.5))]
+        grains = np.round((points[:, :3] - [0, 0, base[-1]]) / GRAIN_M).astype(np.int16)
+        steps.append(np.diff(grains, axis=0, prepend=np.zeros((1, 3), np.int16)))
+        kinds.append(points[:, 3].astype(np.uint8))
+    file = io.BytesIO()
+    np.savez(file, etak=np.array([str(h["etak"]) for h in homes]), start=np.cumsum([0, *map(len, whole)]), base=np.array(base), steps=np.vstack(steps).T, kind=np.concatenate(kinds))
+    return lzma.compress(file.getvalue())
+
+
+def homes_in(file: Path) -> dict[str, int]:
+    """Which homes a file has, and how many points of each."""
+    with np.load(io.BytesIO(lzma.decompress(file.read_bytes()))) as kept:
+        return {str(e): int(n) for e, n in zip(kept["etak"], np.diff(kept["start"]))}
+
+
+def unpack(file: Path) -> dict[str, np.ndarray]:
+    """The points of each home in a file, as `pack` was given them."""
+    with np.load(io.BytesIO(lzma.decompress(file.read_bytes()))) as kept:
+        etak, start, base, steps, kind = (kept[k] for k in ("etak", "start", "base", "steps", "kind"))
+    out = {}
+    for n, home in enumerate(etak):
+        part = slice(start[n], start[n + 1])
+        out[str(home)] = np.c_[np.cumsum(steps[:, part], axis=1, dtype=np.int16).T * GRAIN_M + [0, 0, base[n]], kind[part]]
+    return out
+
+
+def keep(laz: str, homes: list[dict]) -> bytes:
     """The points round each home, packed."""
     got: list[list[np.ndarray]] = [[] for _ in homes]
     at = np.array([[h["x"], h["y"]] for h in homes])
@@ -99,27 +149,24 @@ def keep(laz: str, homes: list[dict]) -> dict[str, np.ndarray]:
                 part = slice(lo[n], hi[n])
                 near = np.hypot(x[part] - at[n, 0], y[part] - at[n, 1]) < far[n]
                 if near.any():
-                    got[n].append(np.c_[x[part][near] - at[n, 0], y[part][near] - at[n, 1], z[part][near], kind[part][near]])
-    whole = [np.vstack(g) if g else np.zeros((0, 4)) for g in got]
-    every = np.vstack(whole)
-    # the lowest ground, so that heights fit in 16 bits; noise below it or above 300 m is dropped
-    ground = every[every[:, 3] == 2, 2]
-    base = float(np.floor(ground.min())) - 5 if len(ground) else 0.0
-    whole = [w[(w[:, 2] > base) & (w[:, 2] < base + 300) & (w[:, 3] != 7) & (w[:, 3] != 18)] for w in whole]
-    every = np.vstack(whole)
-    return {
-        "etak": np.array([h["etak"] for h in homes]), "start": np.cumsum([0, *map(len, whole)]), "base": np.array(base),
-        "xyz": np.round(np.c_[every[:, :2], every[:, 2] - base] * 100).astype(np.int16), "kind": every[:, 3].astype(np.uint8),
-    }
+                    # a town's square has 60 million points: no more of them is held than is kept
+                    got[n].append(round_home(homes[n], np.c_[x[part][near] - at[n, 0], y[part][near] - at[n, 1], z[part][near], kind[part][near]]).astype(np.float32))
+    # noise below the ground or far over it is dropped
+    low = min((float(g[g[:, 3] == 2, 2].min()) for home in got for g in home if (g[:, 3] == 2).any()), default=-45.0) - 5
+    whole = []
+    for n in range(len(homes)):
+        w = np.vstack(got[n]) if got[n] else np.zeros((0, 4), np.float32)
+        got[n] = []
+        whole.append(w[(w[:, 2] > low) & (w[:, 2] < low + 300) & (w[:, 3] != 7) & (w[:, 3] != 18)])
+    return pack(homes, whole)
 
 
 def read(square: str, homes: list[dict], out: Path) -> None:
     for year, kind in flights_of(square):
-        to = out / f"{square}_{year}_{kind}.npz"
+        to = out / f"{square}_{year}_{kind}.npz.xz"
         if to.exists():
-            with np.load(to) as kept:
-                if {str(h["etak"]) for h in homes} <= set(map(str, kept["etak"])):
-                    continue
+            if {str(h["etak"]) for h in homes} <= homes_in(to).keys():
+                continue
         started = time.monotonic()
         url = PAGE.format(square=square, kind=kind) + f"&dl=1&f={square}_{year}_{kind}.laz"
         with tempfile.NamedTemporaryFile(suffix=".laz", dir=out) as laz:
@@ -130,10 +177,9 @@ def read(square: str, homes: list[dict], out: Path) -> None:
             size = laz.tell()
             kept = keep(laz.name, homes)
         part = to.with_suffix(".part")
-        with part.open("wb") as file:
-            np.savez_compressed(file, **kept)
+        part.write_bytes(kept)
         part.rename(to)
-        print(f"{to.stem}: {size / 1e6:.0f} MB, {len(homes)} homes, {len(kept['xyz'])} points, {to.stat().st_size / 1e3:.0f} kB kept, {time.monotonic() - started:.0f} s", flush=True)
+        print(f"{square}_{year}_{kind}: {size / 1e6:.0f} MB, {len(homes)} homes, {len(kept) / 1e3:.0f} kB kept, {time.monotonic() - started:.0f} s", flush=True)
 
 
 def main() -> int:
@@ -141,6 +187,7 @@ def main() -> int:
     ap.add_argument("homes", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--square", action="append", help="only these")
+    ap.add_argument("--may-fail", type=int, default=0, help="with no more squares than this unread it is still done: a file may be broken at its source")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     squares = squares_of(json.loads(args.homes.read_text()))
@@ -151,7 +198,7 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001 - one square does not stop the rest
             failed += 1
             print(f"{square}: {error!r}", file=sys.stderr, flush=True)
-    return 1 if failed else 0
+    return 1 if failed > args.may_fail else 0
 
 
 if __name__ == "__main__":

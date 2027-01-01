@@ -28,6 +28,8 @@ khe-makett (the shop's address preview) and the snow globe.
   (`src/state/found.ts` in the page). Another thing is another key in the same file. Its numbers were set on homes looked at
   by eye and counted on others (the notes are private); a change is counted there again. They run with `uv run --script`,
   which brings the packages that each names at its top.
+  `heights.yml` does it for the whole country, about a day: it has no key, and keeps the points and what was found as artifacts
+  for 90 days. `only` tries a few of its parts.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
 - The form of a tile is versioned by its path: `v1/` is 500 m, `v2/` 250 m and packed (`pack` in the

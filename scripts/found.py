@@ -14,7 +14,7 @@ Another thing read from the same points gets a key of its own beside `chimneys`,
 """
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["numpy==2.6.0", "scipy==1.18.1"]
+# dependencies = ["laspy[lazrs]==2.7.0", "lazrs==0.8.2", "numpy==2.6.0", "scipy==1.18.1"]
 # ///
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
+
+from heights import homes_in, unpack
 
 # a chimney stands at least this high over the roof round it, and no higher than that
 LEAST_UP_M = 0.4
@@ -271,20 +273,18 @@ class Points(Mapping):
     of a whole town do not fit in the memory."""
 
     def __init__(self, heights: Path) -> None:
-        self.where: dict[str, list[tuple[Path, int]]] = defaultdict(list)
-        for file in sorted(heights.glob("*.npz")):
-            with np.load(file) as kept:
-                for n, etak in enumerate(kept["etak"]):
-                    if kept["start"][n + 1] > kept["start"][n]:
-                        self.where[str(etak)].append((file, n))
+        self.where: dict[str, list[Path]] = defaultdict(list)
+        for file in sorted(heights.glob("*.npz.xz")):
+            for etak, points in homes_in(file).items():
+                if points:
+                    self.where[etak].append(file)
 
     def __getitem__(self, etak: str) -> dict[str, np.ndarray]:
         if etak not in self.where:
             raise KeyError(etak)
         parts = defaultdict(list)
-        for file, n in self.where[etak]:
-            start, points = load(file)
-            parts[file.stem.split("_", 1)[1]].append(points(start[n], start[n + 1]))
+        for file in self.where[etak]:
+            parts[file.name.removesuffix(".npz.xz").split("_", 1)[1]].append(load(file)[etak])
         return {flight: np.vstack(p) for flight, p in parts.items()}
 
     def __iter__(self) -> Iterator[str]:
@@ -294,16 +294,8 @@ class Points(Mapping):
         return len(self.where)
 
 
-@lru_cache(maxsize=12)
-def load(file: Path):
-    """A square's file, opened: where each home's points start, and a reader of a stretch of them in metres."""
-    with np.load(file) as kept:
-        start, xyz, kind, base = kept["start"], kept["xyz"], kept["kind"], float(kept["base"])
-
-    def points(a: int, b: int) -> np.ndarray:
-        return np.c_[xyz[a:b] / 100 + [0, 0, base], kind[a:b]]
-
-    return start, points
+# a town's square is 2 GB, and a home reaches into four at most
+load = lru_cache(maxsize=4)(unpack)
 
 
 def newest(home: dict, flights: dict[str, np.ndarray]) -> tuple[int, list[np.ndarray]] | None:
