@@ -101,7 +101,8 @@ export function thresholdOf({ wall, u, width }: Pick<DoorSpot, 'wall' | 'u' | 'w
 const spread = (from: number, to: number, n: number) => Array.from({ length: n }, (_, i) => from + ((to - from) * (i + 0.5)) / n);
 
 /** A window that is wanted. Those ranked `EXTRA` and up only as far as the house has rooms for them. */
-interface Wish { wall: Wall; u: number; low: number; plan: Planned; row: number; rank: number; /** on no storey: a dormer's, a cellar's or one under the ridge */ loose?: true }
+interface Wish { wall: Wall; u: number; low: number; plan: Planned; row: number; rank: number; /** on no storey: a dormer's, a cellar's or one under the ridge */ loose?: true; /** the stretch of wall that it shares evenly with others */ along?: Along }
+interface Along { from: number; to: number }
 const EXTRA = 0.7;
 
 /** The facade of a small house, its front on `side` with the door at `door`, null where nobody has a guess; null for a
@@ -131,12 +132,12 @@ export function facadeOf(b: Pick<TileBuilding, 'walls' | 'roofs' | 'northDeg' | 
   const onEntrance = (w: Wall) => entrance?.wall === w;
 
   const wishes: Wish[] = [];
-  const wish = (wall: Wall, u: number, row: number, plan: Planned, rank: number) => {
-    wishes.push({ wall, u, row, plan, rank, low: floor + row * storey + plan.kind.sill });
+  const wish = (wall: Wall, u: number, row: number, plan: Planned, rank: number, along?: Along) => {
+    wishes.push({ wall, u, row, plan, rank, low: floor + row * storey + plan.kind.sill, ...(along && { along }) });
   };
   /** the upper storeys of a place, which a level house and an eaves wall have alike */
-  const above = (wall: Wall, u: number, plan: Planned, rank: number) => {
-    for (let row = 1; row < under; row++) wish(wall, u, row, plan, rank);
+  const above = (wall: Wall, u: number, plan: Planned, rank: number, along?: Along) => {
+    for (let row = 1; row < under; row++) wish(wall, u, row, plan, rank, along);
   };
   const column = (wall: Wall, u: number, plan: Planned, rank: number, ground = plan) => {
     wish(wall, u, 0, ground, rank);
@@ -230,9 +231,10 @@ export function facadeOf(b: Pick<TileBuilding, 'walls' | 'roofs' | 'northDeg' | 
     if (entrance && onEntrance(wall)) {
       for (const [from, to] of [[wall.from, entrance.u - 0.75], [entrance.u + 0.75, wall.to]] as const) {
         if (to - from < 1.7) continue;
+        const along = { from, to };
         spread(from, to, row ? Math.max(1, Math.round((to - from) / 2.7)) : to - from > 7 ? 2 : 1).forEach((u, i) => {
-          wish(wall, u, 0, kit.room, 0.2 + i * 0.1);
-          above(wall, u, kit.room, 0.6 + i * 0.1);
+          wish(wall, u, 0, kit.room, 0.2 + i * 0.1, along);
+          above(wall, u, kit.room, 0.6 + i * 0.1, along);
         });
       }
       above(wall, entrance.u, kit.slim, 0.5);
@@ -240,11 +242,14 @@ export function facadeOf(b: Pick<TileBuilding, 'walls' | 'roofs' | 'northDeg' | 
     }
     const n = isWing(wall) ? (len > 5 ? 2 : 1) : row ? Math.max(1, Math.round(len / 3.4)) : len > 12 ? 3 : len > 5 ? 2 : 1;
     const toGarden = sideOfWall(wall) === garden;
+    const along = { from: wall.from, to: wall.to };
     spread(wall.from, wall.to, n).forEach((u, i) => {
       const living = toGarden && first && i === n - 1 && len > 4;
       const plan = !row && !toGarden && i % 2 === 1 ? kit.small : kit.room;
-      wish(wall, u, 0, living ? kit.big : plan, living ? 0.3 : i === 0 ? 0.4 : 0.75);
-      above(wall, u, plan, i === 0 || living ? 0.5 : 0.8);
+      // a long wall has its next one before a short one has
+      const more = (0.1 * i) / n;
+      wish(wall, u, 0, living ? kit.big : plan, living ? 0.3 : i === 0 ? 0.4 : EXTRA + more, along);
+      above(wall, u, plan, i === 0 || living ? 0.5 : 0.8 + more, along);
     });
   }
 
@@ -300,13 +305,41 @@ export function facadeOf(b: Pick<TileBuilding, 'walls' | 'roofs' | 'northDeg' | 
   if (car) add(car);
   const net = home.net ?? base * 0.7 * floors;
   // a room has about two, and a large house with few rooms has large rooms
-  const most = Math.round(Math.max(1.9 * ((home.rooms ?? net / 28) + 1), net / 13));
-  for (const w of wishes.sort((p, q) => p.rank - q.rank)) {
-    if (w.rank >= EXTRA && windows.length >= most) break;
-    if (put(w)) continue;
-    if (w.plan === kit.big && put({ ...w, plan: kit.room, low: floor + kit.room.kind.sill })) continue;
+  // and a long low one has them all the way along, whatever the register says of its rooms
+  const around = grounded.reduce((sum, w) => sum + inner(w), 0);
+  const most = Math.round(Math.max(1.9 * ((home.rooms ?? net / 28) + 1), net / 13, (around - 20) / 3));
+  const putOr = (w: Omit<Wish, 'rank'>): boolean => put(w)
+    || (w.plan === kit.big && put({ ...w, plan: kit.room, low: floor + kit.room.kind.sill }))
     // low eaves: nearer the floor
-    [0.2, 0.4, 0.6].some((down) => put({ ...w, low: w.low - down }, 0.2));
+    || [0.2, 0.4, 0.6].some((down) => put({ ...w, low: w.low - down }, 0.2));
+  wishes.sort((p, q) => p.rank - q.rank);
+  const rest = wishes.splice(0).filter((w) => {
+    if (w.rank >= EXTRA && windows.length >= most) return true;
+    putOr(w);
+    return false;
+  });
+  // where there were not rooms enough for a whole row, what there is of it has all of the wall and not one end
+  for (const along of new Set(rest.map((w) => w.along))) {
+    if (!along) continue;
+    const was = [[...taken], [...windows]] as const;
+    const had = taken.filter((t) => t.along === along).sort((p, q) => p.u - q.u);
+    for (const t of had) {
+      const at = taken.indexOf(t);
+      taken.splice(at, 1);
+      windows.splice(at, 1);
+    }
+    const ground = had.filter((t) => t.row === 0);
+    const cut = (row: number) => rest.some((w) => w.along === along && w.row === row);
+    const us = cut(0) ? spread(along.from, along.to, ground.length) : ground.map((t) => t.u);
+    const back = (t: Omit<Wish, 'rank'>, u = t.u) => put({ ...t, u }, 0.2) || putOr({ ...t, u }) || putOr(t);
+    const all = ground.every((t, i) => back(t, us[i])) && Array.from({ length: under - 1 }, (_, i) => i + 1).every((row) => {
+      // the upper ones stand over some of the lower, as far apart
+      const over = had.filter((t) => t.row === row);
+      return over.every((t, i) => back(t, cut(0) || cut(row) ? us[Math.floor(((i + 0.5) * us.length) / over.length)] : t.u));
+    });
+    if (all) continue;
+    taken.splice(0, Infinity, ...was[0]);
+    windows.splice(0, Infinity, ...was[1]);
   }
   // a high plinth has the cellar's windows in it, under the ones over it
   if (floor > 0.6) {

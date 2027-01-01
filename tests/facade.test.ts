@@ -213,6 +213,40 @@ describe('windows of other heights than the rest of their storey', () => {
   });
 });
 
+describe('a long farmhouse', () => {
+  const [x, z] = [12, 5];
+  const long = (eaves: number) => {
+    const ridge = eaves + 4.3;
+    return house({
+      h: ridge, size: [24, ridge, 10],
+      walls: [
+        ...quad([-x, 0, z], [x, 0, z], [x, eaves, z], [-x, eaves, z]), ...quad([x, 0, -z], [-x, 0, -z], [-x, eaves, -z], [x, eaves, -z]),
+        ...quad([x, 0, z], [x, 0, -z], [x, eaves, -z], [x, eaves, z]), ...quad([-x, 0, -z], [-x, 0, z], [-x, eaves, z], [-x, eaves, -z]),
+        x, eaves, z, x, eaves, -z, x, ridge, 0, -x, eaves, -z, -x, eaves, z, -x, ridge, 0,
+      ],
+      roofs: [...quad([-x, eaves, z], [x, eaves, z], [x, ridge, 0], [-x, ridge, 0]), ...quad([x, eaves, -z], [-x, eaves, -z], [-x, ridge, 0], [x, ridge, 0])],
+    });
+  };
+  /** the widest stretch without a window along its back, on one storey */
+  const bare = (eaves: number, over: Partial<Home>, row = 0) => {
+    const f = made(long(eaves), { year: 1890, ...over });
+    const us = f.windows.filter((w) => w.nz < -0.9 && Math.floor((w.y - f.floor) / f.storey) === row).map((w) => w.x).sort((a, b) => a - b);
+    return Math.max(...[...us, x].map((u, i) => u - (us[i - 1] ?? -x)));
+  };
+
+  it('has windows all along its back, and not at one end', () => {
+    expect(bare(2.7, { rooms: 5, net: 173 })).toBeLessThan(8.5);
+    // also where there are few
+    expect(bare(2.7, { rooms: 2, net: 50 })).toBeLessThan(8.5);
+  });
+
+  it('has them so upstairs too', () => {
+    const big = { floors: 2, rooms: 12, net: 250 };
+    expect(bare(5.6, big)).toBeLessThan(8.5);
+    expect(bare(5.6, big, 1)).toBeLessThan(13);
+  });
+});
+
 describe('changes on a facade one after another', () => {
   const b = box();
   const f = made(b, { year: 1975, floors: 2 });
