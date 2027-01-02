@@ -29,7 +29,8 @@ khe-makett (the shop's address preview) and the snow globe.
   by eye and counted on others (the notes are private); a change is counted there again. They run with `uv run --script`,
   which brings the packages that each names at its top.
   `heights.yml` does it for the whole country, about a day: it has no key, and keeps the points and what was found as artifacts
-  for 90 days. `only` tries a few of its parts. `found.yml` uploads what such a run found,
+  for 90 days. Those of January 2027 stay in the release `points-2027-01`: a new
+  thing on a house is read from them with `found.py`, not by fetching 2.8 TB again. `only` tries a few of its parts. `found.yml` uploads what such a run found,
   given the run's number.
 - `src/house/fixture.ts` holds the made-up houses that this repo's tests and its users' tests
   share. No real home goes in here.
